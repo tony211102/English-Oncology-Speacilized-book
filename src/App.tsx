@@ -1,0 +1,56 @@
+import { useEffect, useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from './lib/db'
+import { Library } from './components/Library'
+import { Reader } from './components/Reader'
+import { Settings } from './components/Settings'
+import { CardsList } from './components/CardsList'
+
+type Route = { name: 'library' } | { name: 'read'; id: number } | { name: 'settings' } | { name: 'cards' }
+
+function parse(hash: string): Route {
+  const [, a, b] = hash.split('/')
+  if (a === 'read' && b) return { name: 'read', id: Number(b) }
+  if (a === 'settings') return { name: 'settings' }
+  if (a === 'cards') return { name: 'cards' }
+  return { name: 'library' }
+}
+
+const go = (path: string) => (location.hash = path)
+
+export default function App() {
+  const [route, setRoute] = useState<Route>(() => parse(location.hash))
+  const hasKey = useLiveQuery(async () => !!(await db.settings.get('geminiKey'))?.value, [])
+
+  useEffect(() => {
+    const f = () => setRoute(parse(location.hash))
+    window.addEventListener('hashchange', f)
+    return () => window.removeEventListener('hashchange', f)
+  }, [])
+
+  if (route.name === 'read') return <Reader key={route.id} bookId={route.id} onBack={() => go('#/')} />
+
+  return (
+    <div className="shell">
+      <nav className="topnav">
+        <a className="brand" href="#/">
+          <span className="logo">M</span> MedReader
+        </a>
+        <a className={route.name === 'library' ? 'active' : ''} href="#/">Thư viện</a>
+        <a className={route.name === 'cards' ? 'active' : ''} href="#/cards">Flashcard</a>
+        <span className="spacer" />
+        <a className={route.name === 'settings' ? 'active' : ''} href="#/settings">⚙︎ Cài đặt</a>
+      </nav>
+      {hasKey === false && route.name !== 'settings' && (
+        <div className="banner">
+          Chưa có Gemini API key nên chưa tra từ được. <a href="#/settings">Vào Cài đặt →</a>
+        </div>
+      )}
+      <main>
+        {route.name === 'library' && <Library onOpen={(id) => go(`#/read/${id}`)} />}
+        {route.name === 'settings' && <Settings onDone={() => go('#/')} />}
+        {route.name === 'cards' && <CardsList />}
+      </main>
+    </div>
+  )
+}
