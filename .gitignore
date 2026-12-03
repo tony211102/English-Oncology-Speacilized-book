@@ -26,3 +26,4 @@ dist-ssr
 # Sách mẫu – không đưa lên GitHub (bản quyền)
 samples/
 *.pdf
+.claude/

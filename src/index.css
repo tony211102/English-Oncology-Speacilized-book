@@ -242,3 +242,33 @@ mark { background: var(--mark); padding: 0 2px; border-radius: 2px; }
 .order-name { display: flex; align-items: center; gap: 0.4rem; font-weight: 500; cursor: pointer; }
 .model-row select { max-width: 100%; flex: 1; min-width: 0; }
 .model-row { flex-wrap: wrap; }
+
+/* ---------- ôn flashcard (FSRS) ---------- */
+.pill { font-size: 0.72rem; color: var(--ink-2); background: var(--paper-2); border: 1px solid var(--line); border-radius: 999px; padding: 0.05rem 0.55rem; white-space: nowrap; }
+.kbd { display: inline-block; font-size: 0.68rem; font-family: ui-monospace, monospace; border: 1px solid currentColor; border-radius: 4px; padding: 0 0.3rem; opacity: 0.6; margin-left: 0.4rem; }
+.review-bar { display: flex; align-items: center; gap: 0.75rem; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 0.9rem 1.2rem; margin-bottom: 1.2rem; box-shadow: var(--shadow); }
+.rb-num { font-size: 1.9rem; font-weight: 600; color: var(--accent); line-height: 1.1; font-variant-numeric: tabular-nums; }
+.review { max-width: 680px; margin: 0 auto; padding: 1.2rem 0 3rem; }
+.review-top { display: flex; align-items: center; margin-bottom: 0.8rem; }
+.review-card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 1.8rem 2rem; box-shadow: var(--shadow); min-height: 300px; }
+.rc-term { font-family: var(--serif); font-size: 2rem; font-weight: 600; margin-bottom: 0.6rem; }
+.rc-sentence { font-size: 1.05rem; line-height: 1.6; }
+.term-mark { background: var(--mark); padding: 0 0.15em; border-radius: 3px; }
+.rc-show { margin-top: 1.4rem; width: 100%; padding: 0.7rem; }
+.rc-back { margin-top: 1.2rem; padding-top: 1.1rem; border-top: 1px dashed var(--line); }
+.rc-ipa { display: flex; align-items: center; gap: 0.3rem; margin-bottom: 0.4rem; }
+.rc-abbr { margin-bottom: 0.3rem; }
+.rc-meaning { font-size: 1.12rem; margin-bottom: 0.5rem; }
+.rc-context { margin: 0.4rem 0; }
+.rc-trans { font-family: var(--serif); font-style: italic; margin: 0.4rem 0 0; }
+.grade-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.6rem; margin-top: 1rem; }
+.grade-btn { font: inherit; display: flex; flex-direction: column; align-items: center; gap: 0.1rem; padding: 0.6rem 0.4rem; border-radius: 10px; border: 1px solid var(--line); background: var(--card); cursor: pointer; transition: transform 0.1s, border-color 0.15s; }
+.grade-btn:hover { transform: translateY(-1px); border-color: var(--ink-2); }
+.grade-btn .g-label { font-weight: 600; }
+.grade-btn .g-int { font-size: 0.78rem; color: var(--muted); }
+.grade-btn.again .g-label { color: var(--danger); }
+.grade-btn.hard .g-label { color: #b0761d; }
+.grade-btn.good .g-label { color: var(--accent); }
+.grade-btn.easy .g-label { color: #2f6fb0; }
+.review-done { text-align: center; padding: 3rem 1rem; }
+.review-done .big { font-size: 3rem; }

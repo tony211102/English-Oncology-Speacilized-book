@@ -5,14 +5,16 @@ import { Library } from './components/Library'
 import { Reader } from './components/Reader'
 import { Settings } from './components/Settings'
 import { CardsList } from './components/CardsList'
+import { Review } from './components/Review'
 
-type Route = { name: 'library' } | { name: 'read'; id: number } | { name: 'settings' } | { name: 'cards' }
+type Route = { name: 'library' } | { name: 'read'; id: number } | { name: 'settings' } | { name: 'cards' } | { name: 'review' }
 
 function parse(hash: string): Route {
   const [, a, b] = hash.split('/')
   if (a === 'read' && b) return { name: 'read', id: Number(b) }
   if (a === 'settings') return { name: 'settings' }
   if (a === 'cards') return { name: 'cards' }
+  if (a === 'review') return { name: 'review' }
   return { name: 'library' }
 }
 
@@ -40,7 +42,7 @@ export default function App() {
           <span className="logo">M</span> MedReader
         </a>
         <a className={route.name === 'library' ? 'active' : ''} href="#/">Thư viện</a>
-        <a className={route.name === 'cards' ? 'active' : ''} href="#/cards">Flashcard</a>
+        <a className={route.name === 'cards' || route.name === 'review' ? 'active' : ''} href="#/cards">Flashcard</a>
         <span className="spacer" />
         <a className={route.name === 'settings' ? 'active' : ''} href="#/settings">⚙︎ Cài đặt</a>
       </nav>
@@ -52,7 +54,8 @@ export default function App() {
       <main>
         {route.name === 'library' && <Library onOpen={(id) => go(`#/read/${id}`)} />}
         {route.name === 'settings' && <Settings onDone={() => go('#/')} />}
-        {route.name === 'cards' && <CardsList />}
+        {route.name === 'cards' && <CardsList onReview={() => go('#/review')} />}
+        {route.name === 'review' && <Review onExit={() => go('#/cards')} />}
       </main>
     </div>
   )

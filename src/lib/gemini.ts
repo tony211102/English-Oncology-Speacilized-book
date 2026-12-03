@@ -203,24 +203,57 @@ async function generateJson<T>(prompt: string, schema: object, onStatus?: Status
   for (const s of await getProviderSlots()) if (s.on && (await isReady(s.id))) plan.push(s.id)
   if (!plan.length) throw new GeminiError('Chưa có nguồn AI nào được cài. Vào ⚙︎ Cài đặt để dán key (Gemini, OpenRouter hoặc OpenAI).')
 
-  let lastErr: Error | null = null
-  for (const [i, p] of plan.entries()) {
-    const hasBackup = i < plan.length - 1
-    if (i > 0) onStatus?.(`${PROVIDER_LABEL[plan[i - 1]]} chưa trả lời được, chuyển sang ${PROVIDER_LABEL[p]}…`)
-    else onStatus?.(`Đang hỏi ${PROVIDER_LABEL[p]}…`)
-    try {
-      if (p === 'gemini') {
-        const r = await geminiJson<T>(prompt, schema, onStatus, hasBackup)
-        return { data: r.data, source: `Gemini · ${r.model}` }
-      }
-      const r = await compatJson<T>(p, prompt, schema)
-      return { data: r.data, source: `${PROVIDERS[p].label} · ${r.model}` }
-    } catch (e) {
-      lastErr = e as Error
+  const run = async (p: ProviderId, hasBackup: boolean) => {
+    if (p === 'gemini') {
+      const r = await geminiJson<T>(prompt, schema, onStatus, hasBackup)
+      return { data: r.data, source: `Gemini · ${r.model}` }
     }
+    const r = await compatJson<T>(p, prompt, schema)
+    return { data: r.data, source: `${PROVIDERS[p].label} · ${r.model}` }
   }
-  throw lastErr ?? new GeminiError('Không nguồn AI nào trả lời được.')
+
+  // "Chạy song song có độ trễ" (hedge): nguồn 1 chạy trước; nếu sau HEDGE_MS
+  // chưa xong (hoặc đã lỗi) thì gọi thêm nguồn kế tiếp. Lấy kết quả về trước.
+  return new Promise((resolve, reject) => {
+    let done = false
+    let started = 0
+    let failed = 0
+    let lastErr: Error | null = null
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    const startNext = () => {
+      if (done || started >= plan.length) return
+      const i = started++
+      const p = plan[i]
+      if (i === 0) onStatus?.(`Đang hỏi ${PROVIDER_LABEL[p]}…`)
+      else onStatus?.(`${PROVIDER_LABEL[plan[i - 1]]} chậm/lỗi, hỏi thêm ${PROVIDER_LABEL[p]}…`)
+      clearTimeout(timer)
+      if (started < plan.length) timer = setTimeout(startNext, HEDGE_MS)
+      run(p, i < plan.length - 1).then(
+        (r) => {
+          if (done) return
+          done = true
+          clearTimeout(timer)
+          resolve(r)
+        },
+        (e) => {
+          lastErr = e as Error
+          failed++
+          if (done) return
+          if (failed >= plan.length) {
+            done = true
+            clearTimeout(timer)
+            reject(lastErr ?? new GeminiError('Không nguồn AI nào trả lời được.'))
+          } else if (failed >= started) startNext() // không còn nguồn nào đang chạy → gọi ngay nguồn kế
+        },
+      )
+    }
+    startNext()
+  })
 }
+
+/** Sau bao lâu thì gọi thêm nguồn dự phòng song song. */
+const HEDGE_MS = 4000
 
 const S = (description: string) => ({ type: 'STRING', description })
 

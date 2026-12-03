@@ -50,7 +50,7 @@ React 19 + TypeScript + Vite 8 · `pdfjs-dist` 6 (canvas + `TextLayer`) · Dexie
 |---|---|
 | `src/App.tsx` | Route: `#/` thư viện, `#/read/:id`, `#/cards`, `#/settings`; banner khi chưa có key nào |
 | `src/lib/db.ts` | Dexie DB `med-reader`. v1: `books`, `lookups` (cache tra từ), `cards` (có trường `fsrs`), `settings`. v2: `annotations` (highlight + ghi chú). Kiểu `Explanation` (có `isAbbreviation`, `abbrFullEn/Vi`, `source`), `HIGHLIGHT_COLORS`, `Rect` (toạ độ tỉ lệ 0–1) |
-| `src/lib/gemini.ts` | **Bộ điều phối AI** + Gemini. `generateJson` thử lần lượt nguồn theo `providerSlots`; `geminiJson` (retry, model dự phòng flash→flash-lite, sticky model 10 phút, `thinkingLevel:'minimal'` tự bỏ nếu 400, timeout 15/25s; chế độ `quick` 10s khi còn nguồn dự phòng). `explainTerm` (cache key `v2|term||sentence`, kèm passage + chỗ định nghĩa viết tắt), `askAboutPassage`. `getProviderSlots`, `PROVIDER_LABEL` |
+| `src/lib/gemini.ts` | **Bộ điều phối AI** + Gemini. `generateJson` chạy nguồn theo `providerSlots` kiểu **hedge**: nguồn 1 chạy trước, sau `HEDGE_MS`=4 s chưa xong (hoặc lỗi ngay) thì gọi thêm nguồn kế, lấy kết quả về trước; `geminiJson` (retry, model dự phòng flash→flash-lite, sticky model 10 phút, `thinkingLevel:'minimal'` tự bỏ nếu 400, timeout 15/25s; chế độ `quick` 10s khi còn nguồn dự phòng). `explainTerm` (cache key `v2|term||sentence`, kèm passage + chỗ định nghĩa viết tắt), `askAboutPassage`. `getProviderSlots`, `PROVIDER_LABEL` |
 | `src/lib/openai.ts` | Nguồn **OpenAI-compatible**: `PROVIDERS.openai` & `PROVIDERS.openrouter`. `compatJson` (OpenRouter: model chọn + 2 model miễn phí dự phòng khi 429/5xx/timeout 12s), `compatOnce` (json_schema strict, tự bỏ schema/reasoning nếu 400, **luôn gỡ khung ```json**). `listOpenAIModels`, `listRouterModels` (kiểm tra key qua `/key`, đánh dấu free/structured), `pickDefaultRouter`, `rankRouter` |
 | `src/lib/textContext.ts` | Ghép span text layer → chuỗi; tách câu (xử lý •, e.g., et al.); `wordBoundsAt` (kiểm tra con trỏ thật sự nằm trên chữ), `pickWordAt`, `pickSelection`, `selectionRects` (gộp theo dòng) |
 | `src/lib/abbr.ts` | Tìm "… (PTC)" trên toàn PDF làm gợi ý định nghĩa viết tắt |
@@ -61,7 +61,9 @@ React 19 + TypeScript + Vite 8 · `pdfjs-dist` 6 (canvas + `TextLayer`) · Dexie
 | `src/components/LookupPanel.tsx` | Sidebar tra từ: "Viết tắt của", nghĩa VI/EN, ngữ cảnh, câu gốc + dịch, "Nguồn: …", hỏi thêm, lưu/bỏ flashcard, trạng thái "đang chuyển nguồn…" |
 | `src/components/NotesPanel.tsx` | `loadSections` (outline PDF; không có thì `detectHeadings`: dòng chỉ 1 font hiếm, ≥ cỡ thân bài, bỏ header lặp, `posKey` = trang→cột→độ cao). Ghi chú nhóm theo mục, tự lưu khi gõ, đổi màu, lọc, ghi chú tự do, xuất Markdown |
 | `src/components/Settings.tsx` | `ProviderOrder` (thứ tự + bật/tắt nguồn) + 3 `ProviderBox` (Gemini / OpenRouter có lọc "chỉ model miễn phí" / OpenAI) |
-| `src/components/CardsList.tsx` | Danh sách flashcard (chưa có chế độ ôn) |
+| `src/lib/srs.ts` | FSRS (`ts-fsrs` classic API `fsrs().next/repeat`, retention 0.9, fuzz): `dueCards`, `countDueToday`, `previewIntervals`, `gradeCard`, `cardsToAnkiTsv` (#separator:tab, #html:true, #tags column:3), `downloadText` |
+| `src/components/CardsList.tsx` | Danh sách flashcard + trạng thái/hạn từng thẻ, ô "thẻ cần ôn hôm nay", nút Ôn ngay, ⤓ Xuất Anki |
+| `src/components/Review.tsx` | Route `#/review`: mặt trước = từ + câu gốc (tô vàng từ); mặt sau = IPA, viết tắt, nghĩa VI/EN, ngữ cảnh, câu dịch, tự đọc 🔊. 4 nút Quên/Khó/Nhớ/Dễ kèm khoảng cách lần ôn sau; phím Space/Enter lật (lật rồi = Nhớ), 1–4 chấm; thẻ hạn < 20 phút được đưa lại cuối hàng đợi trong buổi |
 
 ## 6. Trạng thái kiểm thử (2026-12-03)
 **Đã test và chạy đúng trong trình duyệt:**
@@ -71,6 +73,8 @@ React 19 + TypeScript + Vite 8 · `pdfjs-dist` 6 (canvas + `TextLayer`) · Dexie
 - Tự chuyển nguồn khi nguồn số 1 lỗi (OpenRouter lỗi → Gemini trả lời).
 - Lưu/bỏ flashcard, gạch chân từ đã lưu, trang Flashcard.
 - Highlight 5 màu, highlight + ghi chú, ghim 📝, nhóm theo mục, đổi màu, lọc, ghi chú tự do, xuất Markdown.
+- (Phiên 2) Hedge: giả lập Gemini chậm 6 s → OpenRouter được gọi lúc 4 s, kết quả 4,5 s; Gemini lỗi 403 → gọi OpenRouter ngay.
+- (Phiên 2) Ôn FSRS: lật thẻ, chấm 4 mức, thẻ Quên quay lại cuối hàng, lưu `fsrs` đúng; file Anki TSV đúng định dạng (chưa thử nhập vào Anki thật).
 - **OpenAI**: code xong, **chưa test thật** (người dùng chưa có key OpenAI – cần trả phí).
 
 **Hạn chế đã biết:**
@@ -98,11 +102,10 @@ Thứ tự mặc định: Gemini → OpenRouter → OpenAI (setting `providerSlo
 
 ## 9. Việc tiếp theo (thứ tự đề xuất)
 1. **Hỏi góp ý** về các tính năng hiện có (highlight, ghi chú, viết tắt, nguồn AI) → sửa trước.
-2. **Tăng tốc tra từ** (vẫn là điểm yếu lớn nhất):
-   - "Tra trước": mở trang → 1 request giải thích các thuật ngữ/viết tắt chính của trang → cache → bấm là có ngay.
-   - Chạy song song (hedge): nếu nguồn 1 chưa trả lời sau ~4 s thì gọi thêm nguồn 2, lấy kết quả về trước.
+2. **Tăng tốc tra từ** – ✅ đã làm hedge (phiên 2). Còn lại:
+   - "Tra trước" (chưa làm – tốn lượt gọi AI mỗi trang, nên làm dạng tuỳ chọn bật/tắt trong Cài đặt): mở trang → 1 request giải thích thuật ngữ/viết tắt chính → cache.
    - Cân nhắc đổi model OpenRouter mặc định sang `gemma-4-26b-a4b-it:free` nếu vẫn nhanh.
-3. **Giai đoạn 2 – Flashcard FSRS**: màn hình ôn (mặt trước: từ + câu gốc che từ; mặt sau: nghĩa + IPA + 🔊), 4 nút Again/Hard/Good/Easy bằng `ts-fsrs`, số thẻ cần ôn hôm nay, xuất Anki (TSV).
+3. **Giai đoạn 2 – Flashcard FSRS** – ✅ xong (phiên 2). Nhờ người dùng thử nhập file Anki thật.
 4. **Giai đoạn 3 – Quiz + tiến độ**: khi đọc hết 1 mục (dùng `sections`) hoặc mỗi 2 trang → AI tạo 3–5 câu hỏi tiếng Anh (nhớ/hiểu + 1 tình huống lâm sàng) **chỉ từ đoạn vừa đọc**, có giải thích + số trang; kết quả gợi ý mức tiến độ, người dùng sửa tay được. Bảng mới `progress` (bookId, sectionKey, level, quizHistory).
 5. **Trang tổng quan**: tiến độ từng sách/mục, thẻ cần ôn hôm nay, streak.
 6. **Sao lưu / nhập** toàn bộ dữ liệu (JSON, tuỳ chọn kèm PDF).
