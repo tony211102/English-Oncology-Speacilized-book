@@ -1,10 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db } from '../lib/db'
+import { db, HIGHLIGHT_COLORS, type Annotation, type HighlightColor, type Rect } from '../lib/db'
 import { openPdf, type PDFDocumentProxy } from '../lib/pdf'
-import { pickSelection, pickWordAt, type Picked } from '../lib/textContext'
+import { pickSelection, pickWordAt, selectionRects, wordBoundsAt, type Picked } from '../lib/textContext'
 import { PageView } from './PageView'
 import { LookupPanel } from './LookupPanel'
+import { NotesPanel, loadSections, type Section } from './NotesPanel'
+
+type Panel = { type: 'lookup'; picked: Picked & { page: number } } | { type: 'notes'; focusId?: number } | null
+
+interface PendingSelection {
+  picked: Picked
+  page: number
+  rects: Rect[]
+  /** vị trí thanh công cụ (toạ độ màn hình) */
+  x: number
+  y: number
+  below: boolean
+}
+
+const EMPTY: Annotation[] = []
+const hasHighlightApi = typeof CSS !== 'undefined' && 'highlights' in CSS
 
 export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void }) {
   const book = useLiveQuery(() => db.books.get(bookId), [bookId])
@@ -12,12 +28,23 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
   const [baseSize, setBaseSize] = useState({ width: 612, height: 792 })
   const [scale, setScale] = useState(0)
   const [page, setPage] = useState(1)
-  const [picked, setPicked] = useState<(Picked & { page: number }) | null>(null)
+  const [panel, setPanel] = useState<Panel>(null)
+  const [sel, setSel] = useState<PendingSelection | null>(null)
+  const [sections, setSections] = useState<Section[]>([])
+  const [flashId, setFlashId] = useState<number>()
   const scroller = useRef<HTMLDivElement>(null)
   const restored = useRef(false)
+  const hoverRaf = useRef(0)
 
   const cards = useLiveQuery(() => db.cards.where('bookId').equals(bookId).toArray(), [bookId])
   const savedTerms = useMemo(() => new Set((cards ?? []).map((c) => c.termLower)), [cards])
+  const anns = useLiveQuery(() => db.annotations.where('bookId').equals(bookId).toArray(), [bookId])
+  const annsByPage = useMemo(() => {
+    const m = new Map<number, Annotation[]>()
+    for (const a of anns ?? []) if (a.rects?.length) m.set(a.page, [...(m.get(a.page) ?? []), a])
+    return m
+  }, [anns])
+  const noteCount = anns?.length ?? 0
 
   // Mở PDF
   useEffect(() => {
@@ -29,6 +56,7 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
       const vp = p1.getViewport({ scale: 1 })
       setBaseSize({ width: vp.width, height: vp.height })
       setDoc(pdf)
+      loadSections(pdf).then(setSections)
       db.books.update(bookId, { lastOpenedAt: Date.now() })
     })
     return () => {
@@ -41,19 +69,19 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
   useEffect(() => {
     if (!doc || scale) return
     const w = scroller.current?.clientWidth ?? 900
-    setScale(Math.min(1.8, Math.max(0.8, (w - 48) / baseSize.width)))
+    setScale(Math.min(1.6, Math.max(0.8, (w - 48) / baseSize.width)))
   }, [doc, baseSize, scale])
 
   // Mở lại đúng trang đang đọc dở
   useEffect(() => {
     if (!doc || !scale || !book || restored.current) return
     restored.current = true
-    const target = scroller.current?.querySelector(`[data-page="${book.lastPage || 1}"]`)
-    target?.scrollIntoView({ block: 'start' })
+    scroller.current?.querySelector(`[data-page="${book.lastPage || 1}"]`)?.scrollIntoView({ block: 'start' })
   }, [doc, scale, book])
 
   // Theo dõi trang hiện tại
   const onScroll = useCallback(() => {
+    setSel(null)
     const el = scroller.current
     if (!el) return
     const mid = el.getBoundingClientRect().top + el.clientHeight * 0.35
@@ -73,7 +101,6 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
     return () => clearTimeout(t)
   }, [page, bookId])
 
-  // Giữ vị trí trang khi zoom
   function zoom(next: number) {
     const keep = page
     setScale(Math.round(Math.min(3, Math.max(0.5, next)) * 100) / 100)
@@ -82,30 +109,109 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
     )
   }
 
-  function goTo(n: number) {
+  function goTo(n: number, smooth = true) {
     const p = Math.min(doc?.numPages ?? 1, Math.max(1, n))
-    scroller.current?.querySelector(`[data-page="${p}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    scroller.current
+      ?.querySelector(`[data-page="${p}"]`)
+      ?.scrollIntoView({ block: 'start', behavior: smooth ? 'smooth' : 'auto' })
   }
 
-  // Bấm 1 từ hoặc bôi đen cụm từ
+  /** Đi tới một highlight và cho nó nhấp nháy */
+  function jumpTo(a: Annotation) {
+    const pageEl = scroller.current?.querySelector<HTMLElement>(`[data-page="${a.page}"]`)
+    const sc = scroller.current
+    if (!pageEl || !sc) return
+    const y = (a.rects?.[0]?.y ?? 0) * pageEl.offsetHeight
+    sc.scrollTo({ top: pageEl.offsetTop + y - sc.clientHeight * 0.3, behavior: 'smooth' })
+    setFlashId(a.id)
+    setTimeout(() => setFlashId(undefined), 1600)
+  }
+
+  // ---------- rê chuột: tô vàng đúng 1 từ ----------
+  function clearHover() {
+    if (hasHighlightApi) CSS.highlights.delete('hover-word')
+  }
+  function onMouseMove(e: React.MouseEvent) {
+    if (!hasHighlightApi) return
+    if (e.buttons) return clearHover()
+    const { clientX: x, clientY: y } = e
+    const target = e.target as HTMLElement
+    cancelAnimationFrame(hoverRaf.current)
+    hoverRaf.current = requestAnimationFrame(() => {
+      const layer = target.closest?.<HTMLElement>('.textLayer')
+      const wb = layer && wordBoundsAt(layer, x, y)
+      if (!wb) return clearHover()
+      const r = document.createRange()
+      r.setStart(wb.node, wb.a)
+      r.setEnd(wb.node, wb.b)
+      CSS.highlights.set('hover-word', new Highlight(r))
+    })
+  }
+
+  // ---------- bấm 1 từ → tra nghĩa; bôi đen → thanh highlight ----------
   function onMouseUp(e: React.MouseEvent) {
     if (e.button !== 0) return
-    const sel = window.getSelection()
+    const s = window.getSelection()
     const target = e.target as HTMLElement
     const pageEl = target.closest<HTMLElement>('.pdf-page')
     const layer = pageEl?.querySelector<HTMLElement>('.textLayer')
     if (!pageEl || !layer) return
     const pageNo = Number(pageEl.dataset.page)
-    let p: Picked | null = null
-    if (sel && !sel.isCollapsed) p = pickSelection(layer, sel)
-    else p = pickWordAt(layer, e.clientX, e.clientY)
-    if (p && p.term) setPicked({ ...p, page: pageNo })
+
+    if (s && !s.isCollapsed) {
+      const p = pickSelection(layer, s)
+      if (!p) return
+      const range = s.getRangeAt(0)
+      const rects = selectionRects(range, pageEl)
+      const box = range.getBoundingClientRect()
+      const host = scroller.current!.getBoundingClientRect()
+      setSel({
+        picked: p,
+        page: pageNo,
+        rects,
+        x: Math.min(Math.max(box.left + box.width / 2, host.left + 150), host.right - 150),
+        y: box.top < host.top + 60 ? box.bottom + 8 : box.top - 8,
+        below: box.top < host.top + 60,
+      })
+      return
+    }
+    setSel(null)
+    const p = pickWordAt(layer, e.clientX, e.clientY)
+    if (p && p.term) setPanel({ type: 'lookup', picked: { ...p, page: pageNo } })
+  }
+
+  async function addHighlight(color: HighlightColor, withNote = false) {
+    if (!sel) return
+    const now = Date.now()
+    const id = await db.annotations.add({
+      bookId,
+      page: sel.page,
+      quote: sel.picked.term,
+      color,
+      rects: sel.rects,
+      note: '',
+      createdAt: now,
+      updatedAt: now,
+    })
+    window.getSelection()?.removeAllRanges()
+    setSel(null)
+    if (withNote) setPanel({ type: 'notes', focusId: id as number })
+  }
+
+  function lookupSelection() {
+    if (!sel) return
+    setPanel({ type: 'lookup', picked: { ...sel.picked, page: sel.page } })
+    window.getSelection()?.removeAllRanges()
+    setSel(null)
   }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input, textarea')) return
-      if (e.key === 'Escape') setPicked(null)
+      if (e.key === 'Escape') {
+        setSel(null)
+        setPanel(null)
+      }
       if (e.key === 'ArrowRight' || e.key === 'PageDown') goTo(page + 1)
       if (e.key === 'ArrowLeft' || e.key === 'PageUp') goTo(page - 1)
     }
@@ -115,12 +221,16 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
 
   if (!book) return <div className="center muted">Đang mở sách…</div>
   const total = doc?.numPages ?? book.numPages
+  const section = [...sections].reverse().find((s) => s.page <= page)
 
   return (
-    <div className={`reader ${picked ? 'with-panel' : ''}`}>
+    <div className={`reader ${panel ? 'with-panel' : ''}`}>
       <div className="reader-bar">
         <button className="btn ghost" onClick={onBack}>← Thư viện</button>
-        <div className="reader-title" title={book.title}>{book.title}</div>
+        <div className="reader-title" title={book.title}>
+          {book.title}
+          {section && <span className="reader-section"> · {section.title}</span>}
+        </div>
         <div className="reader-tools">
           <button className="icon-btn" onClick={() => goTo(page - 1)} title="Trang trước">‹</button>
           <span className="page-ind">
@@ -136,12 +246,28 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
           <button className="icon-btn" onClick={() => zoom(scale - 0.15)} title="Thu nhỏ">−</button>
           <span className="zoom-ind">{Math.round(scale * 100)}%</span>
           <button className="icon-btn" onClick={() => zoom(scale + 0.15)} title="Phóng to">＋</button>
+          <span className="sep" />
+          <button
+            className={`btn small ${panel?.type === 'notes' ? 'saved' : ''}`}
+            onClick={() => setPanel(panel?.type === 'notes' ? null : { type: 'notes' })}
+            title="Ghi chú & highlight của sách này"
+          >
+            📝 Ghi chú{noteCount ? ` (${noteCount})` : ''}
+          </button>
         </div>
       </div>
       <div className="progress-line"><div style={{ width: `${(page / total) * 100}%` }} /></div>
 
       <div className="reader-main">
-        <div className="pages" ref={scroller} onScroll={onScroll} onMouseUp={onMouseUp}>
+        <div
+          className="pages"
+          ref={scroller}
+          onScroll={onScroll}
+          onMouseUp={onMouseUp}
+          onMouseMove={onMouseMove}
+          onMouseLeave={clearHover}
+          onMouseDown={() => setSel(null)}
+        >
           {doc && scale > 0 ? (
             Array.from({ length: doc.numPages }, (_, i) => (
               <PageView
@@ -151,19 +277,60 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
                 scale={scale}
                 baseSize={baseSize}
                 savedTerms={savedTerms}
+                highlights={annsByPage.get(i + 1) ?? EMPTY}
+                flashId={flashId}
               />
             ))
           ) : (
             <div className="center muted">Đang tải PDF…</div>
           )}
         </div>
-        {picked && (
-          <LookupPanel picked={picked} bookId={bookId} bookTitle={book.title} onClose={() => setPicked(null)} />
+
+        {panel?.type === 'lookup' && (
+          <LookupPanel
+            key={panel.picked.term + panel.picked.sentence}
+            picked={panel.picked}
+            bookId={bookId}
+            bookTitle={book.title}
+            doc={doc}
+            onClose={() => setPanel(null)}
+          />
+        )}
+        {panel?.type === 'notes' && (
+          <NotesPanel
+            bookId={bookId}
+            bookTitle={book.title}
+            sections={sections}
+            currentPage={page}
+            focusId={panel.focusId}
+            onJump={jumpTo}
+            onClose={() => setPanel(null)}
+          />
         )}
       </div>
-      {!picked && (
-        <div className="hint">Bấm vào một từ hoặc bôi đen cụm từ để xem nghĩa</div>
+
+      {sel && (
+        <div
+          className={`sel-toolbar ${sel.below ? 'below' : ''}`}
+          style={{ left: sel.x, top: sel.y }}
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          {HIGHLIGHT_COLORS.map((c) => (
+            <button
+              key={c.id}
+              className="color-dot"
+              style={{ background: c.fill, borderColor: c.dot }}
+              title={`Highlight ${c.label}`}
+              onClick={() => addHighlight(c.id)}
+            />
+          ))}
+          <span className="sep light" />
+          <button className="tb-btn" onClick={() => addHighlight('yellow', true)} title="Highlight + viết ghi chú">📝 Ghi chú</button>
+          <button className="tb-btn" onClick={lookupSelection} title="Giải thích cụm từ/câu này">🔍 Tra nghĩa</button>
+        </div>
       )}
+
+      {!panel && !sel && <div className="hint">Bấm 1 từ để tra nghĩa · Bôi đen 1 đoạn để highlight / ghi chú</div>}
     </div>
   )
 }

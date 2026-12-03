@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { pdfjs, type PDFDocumentProxy } from '../lib/pdf'
+import { HIGHLIGHT_COLORS, type Annotation } from '../lib/db'
 
 interface Props {
   doc: PDFDocumentProxy
@@ -8,10 +9,16 @@ interface Props {
   baseSize: { width: number; height: number }
   /** Từ đã lưu flashcard (chữ thường) – sẽ được gạch chân */
   savedTerms: Set<string>
+  /** Các highlight của trang này */
+  highlights: Annotation[]
+  /** highlight đang được chọn trong bảng ghi chú – nhấp nháy để dễ thấy */
+  flashId?: number
 }
 
-/** Một trang PDF: ảnh trang (canvas) + lớp chữ trong suốt để bấm/bôi đen. Chỉ vẽ khi trang gần màn hình. */
-export function PageView({ doc, pageNumber, scale, baseSize, savedTerms }: Props) {
+const fillOf = (c?: string) => HIGHLIGHT_COLORS.find((h) => h.id === c)?.fill ?? HIGHLIGHT_COLORS[0].fill
+
+/** Một trang PDF: ảnh trang (canvas) + lớp highlight + lớp chữ trong suốt để bấm/bôi đen. Chỉ vẽ khi gần màn hình. */
+export function PageView({ doc, pageNumber, scale, baseSize, savedTerms, highlights, flashId }: Props) {
   const wrap = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const textRef = useRef<HTMLDivElement>(null)
@@ -71,15 +78,13 @@ export function PageView({ doc, pageNumber, scale, baseSize, savedTerms }: Props
     if (!tl) return
     tl.querySelectorAll('.saved-term').forEach((s) => s.classList.remove('saved-term'))
     if (!savedTerms.size) return
+    const patterns = [...savedTerms]
+      .filter((t) => t.length > 1)
+      .map((t) => new RegExp(`(^|[^\\p{L}])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\p{L}]|$)`, 'iu'))
     for (const span of tl.querySelectorAll<HTMLSpanElement>('span')) {
       if (span.childElementCount) continue
-      const t = (span.textContent ?? '').toLowerCase()
-      for (const term of savedTerms) {
-        if (term.length > 2 && new RegExp(`(^|[^\\p{L}])${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\p{L}]|$)`, 'u').test(t)) {
-          span.classList.add('saved-term')
-          break
-        }
-      }
+      const t = span.textContent ?? ''
+      if (patterns.some((p) => p.test(t))) span.classList.add('saved-term')
     }
   }, [savedTerms, rendered])
 
@@ -95,7 +100,42 @@ export function PageView({ doc, pageNumber, scale, baseSize, savedTerms }: Props
       {visible ? (
         <>
           <canvas ref={canvasRef} />
+          <div className="hl-layer">
+            {highlights.map((a) =>
+              a.rects?.map((r, i) => (
+                <div
+                  key={`${a.id}-${i}`}
+                  className={`hl ${flashId === a.id ? 'flash' : ''}`}
+                  data-ann={a.id}
+                  style={{
+                    left: `${r.x * 100}%`,
+                    top: `${r.y * 100}%`,
+                    width: `${r.w * 100}%`,
+                    height: `${r.h * 100}%`,
+                    background: fillOf(a.color),
+                  }}
+                />
+              )),
+            )}
+          </div>
           <div ref={textRef} className="textLayer" />
+          {highlights.some((a) => a.note.trim()) && (
+            <div className="note-pins">
+              {highlights
+                .filter((a) => a.note.trim() && a.rects?.length)
+                .map((a) => (
+                  <span
+                    key={a.id}
+                    className="note-pin"
+                    data-ann={a.id}
+                    title={a.note}
+                    style={{ top: `${a.rects![0].y * 100}%` }}
+                  >
+                    📝
+                  </span>
+                ))}
+            </div>
+          )}
         </>
       ) : (
         <div className="page-placeholder">Trang {pageNumber}</div>

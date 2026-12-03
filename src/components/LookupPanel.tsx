@@ -4,11 +4,14 @@ import { db, newFsrsCard, type Explanation } from '../lib/db'
 import { askAboutPassage, explainTerm } from '../lib/gemini'
 import { speak } from '../lib/tts'
 import type { Picked } from '../lib/textContext'
+import type { PDFDocumentProxy } from '../lib/pdf'
+import { findDefinition, looksLikeAbbreviation } from '../lib/abbr'
 
 interface Props {
   picked: Picked & { page: number }
   bookId: number
   bookTitle: string
+  doc: PDFDocumentProxy | null
   onClose: () => void
 }
 
@@ -24,13 +27,14 @@ function HighlightSentence({ sentence, term }: { sentence: string; term: string 
   )
 }
 
-export function LookupPanel({ picked, bookId, bookTitle, onClose }: Props) {
+export function LookupPanel({ picked, bookId, bookTitle, doc, onClose }: Props) {
   const [data, setData] = useState<Explanation | null>(null)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   const [question, setQuestion] = useState('')
   const [answer, setAnswer] = useState('')
   const [asking, setAsking] = useState(false)
+  const [status, setStatus] = useState('')
 
   const termLower = picked.term.toLowerCase()
   const saved = useLiveQuery(() => db.cards.where('termLower').equals(termLower).first(), [termLower])
@@ -40,13 +44,23 @@ export function LookupPanel({ picked, bookId, bookTitle, onClose }: Props) {
     setData(null)
     setError('')
     setAnswer('')
-    explainTerm(picked.term, picked.sentence, bookTitle)
-      .then((r) => alive && setData(r))
-      .catch((e: Error) => alive && setError(e.message))
+    setStatus('')
+    ;(async () => {
+      const definitionHint =
+        doc && looksLikeAbbreviation(picked.term) ? await findDefinition(doc, picked.term).catch(() => undefined) : undefined
+      const r = await explainTerm(
+        picked.term,
+        picked.sentence,
+        bookTitle,
+        { passage: picked.passage, definitionHint },
+        (s) => alive && setStatus(s),
+      )
+      if (alive) setData(r)
+    })().catch((e: Error) => alive && setError(e.message))
     return () => {
       alive = false
     }
-  }, [picked.term, picked.sentence, bookTitle, retry])
+  }, [picked.term, picked.sentence, picked.passage, bookTitle, doc, retry])
 
   async function save() {
     if (!data || saved) return
@@ -106,7 +120,7 @@ export function LookupPanel({ picked, bookId, bookTitle, onClose }: Props) {
             <span className="dot" />
             <span className="dot" />
             <span className="dot" />
-            <span>Đang hỏi Gemini…</span>
+            <span>{status || 'Đang hỏi Gemini…'}</span>
           </div>
         )}
         {error && (
@@ -118,6 +132,16 @@ export function LookupPanel({ picked, bookId, bookTitle, onClose }: Props) {
 
         {data && (
           <>
+            {data.isAbbreviation && data.abbrFullEn && (
+              <section className="abbr">
+                <div className="abbr-label">Viết tắt của</div>
+                <div className="abbr-en">
+                  <strong>{picked.term}</strong> = {data.abbrFullEn}
+                  <button className="icon-btn" title="Đọc dạng đầy đủ" onClick={() => speak(data.abbrFullEn!)}>🔊</button>
+                </div>
+                {data.abbrFullVi && <div className="abbr-vi">{data.abbrFullVi}</div>}
+              </section>
+            )}
             <section className="meaning">
               <div className="row">
                 <span className="flag">VI</span>

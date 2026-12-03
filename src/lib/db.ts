@@ -19,6 +19,9 @@ export interface Explanation {
   lemma: string
   partOfSpeech: string
   ipa: string
+  isAbbreviation?: boolean
+  abbrFullEn?: string
+  abbrFullVi?: string
   meaningVi: string
   meaningEn: string
   contextVi: string
@@ -48,6 +51,40 @@ export interface Flashcard {
   createdAt: number
 }
 
+export type HighlightColor = 'yellow' | 'green' | 'blue' | 'pink' | 'orange'
+
+export const HIGHLIGHT_COLORS: { id: HighlightColor; label: string; fill: string; dot: string }[] = [
+  { id: 'yellow', label: 'Vàng', fill: '#fff59d', dot: '#f5d90a' },
+  { id: 'green', label: 'Xanh lá', fill: '#c8f7c5', dot: '#4cc35a' },
+  { id: 'blue', label: 'Xanh dương', fill: '#c6e6ff', dot: '#3b9ae8' },
+  { id: 'pink', label: 'Hồng', fill: '#fdd0e4', dot: '#ec5f9e' },
+  { id: 'orange', label: 'Cam', fill: '#ffdcb0', dot: '#f39a2b' },
+]
+
+/** Vị trí highlight trên trang, tính theo tỉ lệ 0–1 để đúng ở mọi mức zoom. */
+export interface Rect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/**
+ * Ghi chú: hoặc gắn với một đoạn highlight (có quote + rects + color),
+ * hoặc là ghi chú tự do tại một trang (không có quote).
+ */
+export interface Annotation {
+  id?: number
+  bookId: number
+  page: number
+  quote?: string
+  color?: HighlightColor
+  rects?: Rect[]
+  note: string
+  createdAt: number
+  updatedAt: number
+}
+
 export interface Setting {
   key: string
   value: string
@@ -58,6 +95,7 @@ export const db = new Dexie('med-reader') as Dexie & {
   lookups: EntityTable<LookupCache, 'key'>
   cards: EntityTable<Flashcard, 'id'>
   settings: EntityTable<Setting, 'key'>
+  annotations: EntityTable<Annotation, 'id'>
 }
 
 db.version(1).stores({
@@ -65,6 +103,10 @@ db.version(1).stores({
   lookups: 'key',
   cards: '++id, bookId, termLower, createdAt',
   settings: 'key',
+})
+
+db.version(2).stores({
+  annotations: '++id, bookId, page, createdAt',
 })
 
 export async function getSetting(key: string): Promise<string> {

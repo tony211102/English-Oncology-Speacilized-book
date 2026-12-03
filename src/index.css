@@ -116,7 +116,8 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent-2); 
 .page-placeholder { display: grid; place-items: center; height: 100%; color: #bbb; }
 .page-num { position: absolute; bottom: -1.15rem; left: 50%; transform: translateX(-50%); font-size: 0.72rem; color: var(--muted); }
 .textLayer ::selection { background: rgba(31, 95, 91, 0.28); }
-.textLayer span:hover { background: rgba(253, 230, 138, 0.35); cursor: pointer; }
+.textLayer span { cursor: text; }
+::highlight(hover-word) { background-color: rgba(253, 214, 77, 0.55); }
 .textLayer .saved-term { border-bottom: 2px dotted var(--accent); }
 .hint {
   position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%);
@@ -125,7 +126,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent-2); 
 }
 
 /* ---------- lookup panel ---------- */
-.lookup {
+.lookup, .side-panel {
   width: 400px; flex-shrink: 0; background: var(--card); border-left: 1px solid var(--line);
   display: flex; flex-direction: column; min-height: 0; animation: slide 0.18s ease-out;
 }
@@ -173,3 +174,58 @@ mark { background: var(--mark); padding: 0 2px; border-radius: 2px; }
   .reader-title { display: none; }
   .pages { padding: 0.75rem; }
 }
+
+/* ---------- highlight trên trang ---------- */
+.hl-layer { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply; }
+.hl { position: absolute; border-radius: 2px; }
+.hl.flash { animation: flash 0.4s ease-in-out 4 alternate; }
+@keyframes flash { to { filter: saturate(3) brightness(0.85); outline: 2px solid rgba(0,0,0,.25); } }
+.note-pins { position: absolute; top: 0; bottom: 0; right: -30px; width: 26px; pointer-events: none; }
+.note-pin { position: absolute; right: 0; font-size: 0.9rem; transform: translateY(-15%); opacity: 0.8; }
+.reader-section { color: var(--muted); font-weight: 400; font-family: var(--sans); font-size: 0.88rem; }
+
+/* ---------- thanh công cụ khi bôi đen ---------- */
+.sel-toolbar {
+  position: fixed; z-index: 20; transform: translate(-50%, -100%);
+  display: flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.5rem;
+  background: #2a2824; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.25);
+  animation: pop 0.12s ease-out;
+}
+.sel-toolbar.below { transform: translate(-50%, 0); }
+@keyframes pop { from { opacity: 0; } }
+.color-dot { width: 24px; height: 24px; border-radius: 50%; border: 2px solid; cursor: pointer; padding: 0; transition: transform .1s; }
+.color-dot:hover { transform: scale(1.18); }
+.sep.light { background: #555; height: 22px; margin: 0 0.2rem; }
+.tb-btn { font: inherit; font-size: 0.82rem; color: #f3efe6; background: transparent; border: none; padding: 0.3rem 0.5rem; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.tb-btn:hover { background: rgba(255,255,255,.12); }
+
+/* ---------- bảng ghi chú ---------- */
+.panel-head { display: flex; justify-content: space-between; gap: 0.5rem; padding: 1rem 1rem 0.8rem 1.2rem; border-bottom: 1px solid var(--line); }
+.panel-title { font-family: var(--serif); font-size: 1.25rem; font-weight: 600; }
+.panel-body { flex: 1; overflow: auto; padding: 0.6rem 1.2rem 1.5rem; }
+.notes-tools { padding: 0.75rem 1.2rem; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 0.6rem; align-items: flex-start; }
+.filters { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.chip { font: inherit; font-size: 0.78rem; border: 1px solid var(--line); background: #fff; border-radius: 99px; padding: 0.15rem 0.6rem; cursor: pointer; display: inline-flex; align-items: center; gap: 0.3rem; color: var(--ink-2); }
+.chip.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.chip-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.note-group { margin-top: 1rem; }
+.note-group h4 { position: sticky; top: -0.6rem; background: var(--card); padding: 0.4rem 0; z-index: 1; text-transform: none; letter-spacing: 0; font-size: 0.85rem; color: var(--ink); }
+.note-item { border-left: 3px solid; padding: 0.1rem 0 0.1rem 0.7rem; margin-bottom: 0.9rem; border-radius: 2px; }
+.note-item.focus { background: var(--paper); }
+.note-quote { margin: 0 0 0.4rem; border-left: none; cursor: pointer; font-size: 0.92rem; line-height: 1.45; }
+.note-quote:hover { filter: brightness(0.96); }
+.note-free-label { font-size: 0.75rem; color: var(--muted); cursor: pointer; margin-bottom: 0.3rem; }
+.note-text { width: 100%; resize: vertical; font-size: 0.9rem; border-color: transparent; background: transparent; padding: 0.35rem 0.5rem; }
+.note-text:hover { border-color: var(--line); background: #fff; }
+.note-text:focus { background: #fff; }
+.note-meta { display: flex; align-items: center; gap: 0.4rem; font-size: 0.78rem; }
+.mini-colors { display: inline-flex; gap: 0.25rem; margin-left: 0.3rem; }
+.mini-dot { width: 12px; height: 12px; border-radius: 50%; border: none; padding: 0; cursor: pointer; opacity: 0.45; }
+.mini-dot.on, .mini-dot:hover { opacity: 1; outline: 2px solid #fff; box-shadow: 0 0 0 3px rgba(0,0,0,.15); }
+.empty { background: var(--paper); border-radius: 10px; padding: 0.9rem 1rem; margin-top: 1rem; line-height: 1.7; }
+
+/* ---------- viết tắt ---------- */
+.abbr { border: 1px solid #f0d58a; background: #fff8e1; border-radius: 10px; padding: 0.6rem 0.85rem; }
+.abbr-label { font-size: 0.68rem; text-transform: uppercase; letter-spacing: .08em; color: #9a7a16; font-weight: 600; }
+.abbr-en { font-family: var(--serif); font-size: 1.1rem; display: flex; align-items: center; gap: 0.3rem; flex-wrap: wrap; }
+.abbr-vi { font-weight: 600; color: #6b520a; }

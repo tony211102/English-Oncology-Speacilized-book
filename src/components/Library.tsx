@@ -51,7 +51,8 @@ export function Library({ onOpen }: { onOpen: (id: number) => void }) {
 
   async function remove(id: number, title: string) {
     if (!confirm(`Xoá "${title}" khỏi thư viện? Flashcard của sách này cũng sẽ bị xoá.`)) return
-    await db.cards.where('bookId').equals(id).delete()
+    await db.cards.where("bookId").equals(id).delete()
+    await db.annotations.where("bookId").equals(id).delete()
     await db.books.delete(id)
   }
 

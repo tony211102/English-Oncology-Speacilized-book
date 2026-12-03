@@ -63,11 +63,12 @@ function build(text: string, start: number, end: number): Picked {
   return { term, sentence, passage }
 }
 
-/** Bấm vào một từ. */
-export function pickWordAt(layer: HTMLElement, x: number, y: number): Picked | null {
-  type CaretDoc = Document & {
-    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null
-  }
+type CaretDoc = Document & {
+  caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null
+}
+
+/** Tìm đúng từ nằm dưới con trỏ chuột (trả về null nếu con trỏ ở khoảng trống). */
+export function wordBoundsAt(layer: HTMLElement, x: number, y: number): { node: Text; a: number; b: number } | null {
   const d = document as CaretDoc
   let node: Node | null = null
   let off = 0
@@ -92,11 +93,55 @@ export function pickWordAt(layer: HTMLElement, x: number, y: number): Picked | n
   while (a < b && /['’-]/.test(t[a])) a++
   while (b > a && /['’-]/.test(t[b - 1])) b--
   if (b - a < 2 || !/\p{L}/u.test(t.slice(a, b))) return null
+  // con trỏ phải thật sự nằm trên chữ (caret API trả về chữ gần nhất kể cả khi trỏ vào khoảng trống)
+  const range = document.createRange()
+  range.setStart(node, a)
+  range.setEnd(node, b)
+  const r = range.getBoundingClientRect()
+  if (x < r.left - 2 || x > r.right + 2 || y < r.top - 2 || y > r.bottom + 2) return null
+  return { node: node as Text, a, b }
+}
 
+/** Bấm vào một từ. */
+export function pickWordAt(layer: HTMLElement, x: number, y: number): Picked | null {
+  const wb = wordBoundsAt(layer, x, y)
+  if (!wb) return null
   const { text, starts } = flatten(layer)
-  const s = offsetOf(starts, node, a)
+  const s = offsetOf(starts, wb.node, wb.a)
   if (s === null) return null
-  return build(text, s, s + (b - a))
+  return build(text, s, s + (wb.b - wb.a))
+}
+
+/** Toạ độ các dòng của vùng bôi đen, tính theo tỉ lệ trang; gộp các mảnh trên cùng một dòng. */
+export function selectionRects(range: Range, pageEl: HTMLElement) {
+  const pr = pageEl.getBoundingClientRect()
+  const raw = Array.from(range.getClientRects())
+    .filter((r) => r.width > 1 && r.height > 1)
+    .map((r) => ({
+      l: Math.max(r.left, pr.left),
+      r: Math.min(r.right, pr.right),
+      t: Math.max(r.top, pr.top),
+      b: Math.min(r.bottom, pr.bottom),
+    }))
+    .filter((r) => r.r > r.l && r.b > r.t)
+    .sort((p, q) => p.t - q.t || p.l - q.l)
+  const lines: typeof raw = []
+  for (const r of raw) {
+    const last = lines[lines.length - 1]
+    const h = r.b - r.t
+    if (last && Math.abs(last.t - r.t) < h * 0.6 && r.l <= last.r + h * 0.8) {
+      last.r = Math.max(last.r, r.r)
+      last.l = Math.min(last.l, r.l)
+      last.t = Math.min(last.t, r.t)
+      last.b = Math.max(last.b, r.b)
+    } else lines.push({ ...r })
+  }
+  return lines.map((r) => ({
+    x: (r.l - pr.left) / pr.width,
+    y: (r.t - pr.top) / pr.height,
+    w: (r.r - r.l) / pr.width,
+    h: (r.b - r.t) / pr.height,
+  }))
 }
 
 /** Bôi đen một cụm từ/câu. */
