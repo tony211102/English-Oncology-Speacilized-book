@@ -14,6 +14,24 @@ export function Library({ onOpen }: { onOpen: (id: number) => void }) {
   const input = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState('')
   const [drag, setDrag] = useState(false)
+  const reattach = useRef<HTMLInputElement>(null)
+  const reattachId = useRef(0)
+
+  /** Sách khôi phục từ bản sao lưu không kèm PDF → chọn lại đúng file PDF. */
+  async function attach(files: FileList | null) {
+    const file = files?.[0]
+    const book = books?.find((b) => b.id === reattachId.current)
+    if (!file || !book) return
+    try {
+      const pdf = await openPdf(file)
+      const n = pdf.numPages
+      void pdf.cleanup()
+      if (n !== book.numPages && !confirm(`File này có ${n} trang, sách cũ có ${book.numPages} trang. Vẫn dùng file này?`)) return
+      await db.books.update(book.id!, { blob: file, fileName: file.name, numPages: n })
+    } catch (e) {
+      alert(`Không mở được ${file.name}: ${(e as Error).message}`)
+    }
+  }
 
   async function add(files: FileList | null) {
     if (!files?.length) return
@@ -80,6 +98,7 @@ export function Library({ onOpen }: { onOpen: (id: number) => void }) {
         }}
       >
         <input ref={input} type="file" accept="application/pdf,.pdf" multiple hidden onChange={(e) => add(e.target.files)} />
+        <input ref={reattach} type="file" accept="application/pdf,.pdf" hidden onClick={(e) => e.stopPropagation()} onChange={(e) => { void attach(e.target.files); e.target.value = '' }} />
         <div className="drop-icon">📄</div>
         <div><strong>{busy || 'Thả file PDF vào đây'}</strong></div>
         {!busy && <div className="muted">hoặc bấm để chọn file · sách chỉ lưu trong trình duyệt này</div>}
@@ -90,8 +109,13 @@ export function Library({ onOpen }: { onOpen: (id: number) => void }) {
       <div className="book-grid">
         {books?.map((b) => {
           const pct = Math.round(((b.lastPage || 1) / b.numPages) * 100)
+          const noPdf = !b.blob?.size
+          const pick = () => {
+            reattachId.current = b.id!
+            reattach.current?.click()
+          }
           return (
-            <div key={b.id} className="book-card" onClick={() => onOpen(b.id!)}>
+            <div key={b.id} className="book-card" onClick={() => (noPdf ? pick() : onOpen(b.id!))}>
               <div className="book-spine" />
               <div className="book-info">
                 <div className="book-title">{b.title}</div>
@@ -99,6 +123,7 @@ export function Library({ onOpen }: { onOpen: (id: number) => void }) {
                   Trang {b.lastPage || 1}/{b.numPages} · {counts?.get(b.id!) ?? 0} flashcard
                 </div>
                 <div className="bar"><div style={{ width: `${pct}%` }} /></div>
+                {noPdf && <div className="missing-pdf">⚠ Thiếu file PDF ({b.fileName}) – bấm để chọn lại file</div>}
               </div>
               <div className="book-menu" onClick={(e) => e.stopPropagation()}>
                 <button className="link-btn" onClick={() => rename(b.id!, b.title)}>Đổi tên</button>

@@ -6,12 +6,14 @@ import { Reader } from './components/Reader'
 import { Settings } from './components/Settings'
 import { CardsList } from './components/CardsList'
 import { Review } from './components/Review'
+import { Overview } from './components/Overview'
 
-type Route = { name: 'library' } | { name: 'read'; id: number } | { name: 'settings' } | { name: 'cards' } | { name: 'review' }
+type Route = { name: 'library' } | { name: 'read'; id: number; page?: number } | { name: 'overview' } | { name: 'settings' } | { name: 'cards' } | { name: 'review' }
 
 function parse(hash: string): Route {
-  const [, a, b] = hash.split('/')
-  if (a === 'read' && b) return { name: 'read', id: Number(b) }
+  const [, a, b, c] = hash.split('/')
+  if (a === 'read' && b) return { name: 'read', id: Number(b), page: c ? Number(c) : undefined }
+  if (a === 'overview') return { name: 'overview' }
   if (a === 'settings') return { name: 'settings' }
   if (a === 'cards') return { name: 'cards' }
   if (a === 'review') return { name: 'review' }
@@ -33,7 +35,7 @@ export default function App() {
     return () => window.removeEventListener('hashchange', f)
   }, [])
 
-  if (route.name === 'read') return <Reader key={route.id} bookId={route.id} onBack={() => go('#/')} />
+  if (route.name === 'read') return <Reader key={`${route.id}/${route.page ?? ''}`} bookId={route.id} startPage={route.page} onBack={() => go('#/')} />
 
   return (
     <div className="shell">
@@ -42,6 +44,7 @@ export default function App() {
           <span className="logo">M</span> MedReader
         </a>
         <a className={route.name === 'library' ? 'active' : ''} href="#/">Thư viện</a>
+        <a className={route.name === 'overview' ? 'active' : ''} href="#/overview">Tổng quan</a>
         <a className={route.name === 'cards' || route.name === 'review' ? 'active' : ''} href="#/cards">Flashcard</a>
         <span className="spacer" />
         <a className={route.name === 'settings' ? 'active' : ''} href="#/settings">⚙︎ Cài đặt</a>
@@ -53,6 +56,7 @@ export default function App() {
       )}
       <main>
         {route.name === 'library' && <Library onOpen={(id) => go(`#/read/${id}`)} />}
+        {route.name === 'overview' && <Overview />}
         {route.name === 'settings' && <Settings onDone={() => go('#/')} />}
         {route.name === 'cards' && <CardsList onReview={() => go('#/review')} />}
         {route.name === 'review' && <Review onExit={() => go('#/cards')} />}

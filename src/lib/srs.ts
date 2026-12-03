@@ -1,5 +1,6 @@
 import { fsrs, generatorParameters, Rating, State, type Grade } from 'ts-fsrs'
 import { db, type Flashcard } from './db'
+import { logActivity } from './activity'
 
 /** Bộ lập lịch FSRS (mức nhớ mong muốn 90%, có "fuzz" để thẻ không dồn cùng ngày). */
 export const scheduler = fsrs(generatorParameters({ request_retention: 0.9, enable_fuzz: true }))
@@ -44,6 +45,7 @@ export function previewIntervals(card: Flashcard, now = new Date()): Record<numb
 export async function gradeCard(card: Flashcard, grade: Grade, now = new Date()) {
   const { card: next } = scheduler.next(card.fsrs, now, grade)
   await db.cards.update(card.id!, { fsrs: next })
+  void logActivity('reviews')
   return next
 }
 

@@ -11,6 +11,8 @@ export interface Book {
   lastPage: number
   createdAt: number
   lastOpenedAt: number
+  /** danh sách chặng đọc (lưu lại khi mở sách) – để trang Tổng quan khỏi phải mở PDF */
+  units?: { key: string; from: number; to: number; title: string }[]
 }
 
 /** Kết quả giải thích một từ/cụm từ theo ngữ cảnh. */
@@ -138,6 +140,14 @@ export interface Progress {
   updatedAt: number
 }
 
+/** Hoạt động trong một ngày – dùng để tính chuỗi ngày học (streak). */
+export interface Activity {
+  day: string // YYYY-MM-DD theo giờ máy
+  pages: number
+  reviews: number
+  quiz: number
+}
+
 export interface Setting {
   key: string
   value: string
@@ -151,6 +161,7 @@ export const db = new Dexie('med-reader') as Dexie & {
   annotations: EntityTable<Annotation, 'id'>
   progress: EntityTable<Progress, 'key'>
   questions: EntityTable<BankQuestion, 'id'>
+  activity: EntityTable<Activity, 'day'>
 }
 
 db.version(1).stores({
@@ -170,6 +181,10 @@ db.version(3).stores({
 
 db.version(4).stores({
   questions: '++id, bookId, [bookId+unitKey], createdAt',
+})
+
+db.version(5).stores({
+  activity: 'day',
 })
 
 export async function getSetting(key: string): Promise<string> {

@@ -8,6 +8,7 @@ import { LookupPanel } from './LookupPanel'
 import { NotesPanel, loadSections, type Section } from './NotesPanel'
 import { QuizPanel } from './QuizPanel'
 import { autoFill, buildUnits, unitOf, type Unit } from '../lib/quiz'
+import { logActivity } from '../lib/activity'
 
 type Panel =
   | { type: 'lookup'; picked: Picked & { page: number } }
@@ -28,7 +29,7 @@ interface PendingSelection {
 const EMPTY: Annotation[] = []
 const hasHighlightApi = typeof CSS !== 'undefined' && 'highlights' in CSS
 
-export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void }) {
+export function Reader({ bookId, startPage, onBack }: { bookId: number; startPage?: number; onBack: () => void }) {
   const book = useLiveQuery(() => db.books.get(bookId), [bookId])
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
   const [baseSize, setBaseSize] = useState({ width: 612, height: 792 })
@@ -41,6 +42,7 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
   const scroller = useRef<HTMLDivElement>(null)
   const restored = useRef(false)
   const hoverRaf = useRef(0)
+  const shownPage = useRef(0)
 
   const cards = useLiveQuery(() => db.cards.where('bookId').equals(bookId).toArray(), [bookId])
   const savedTerms = useMemo(() => new Set((cards ?? []).map((c) => c.termLower)), [cards])
@@ -54,6 +56,13 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
 
   // ---------- chặng đọc & gợi ý làm quiz ----------
   const units = useMemo(() => (doc ? buildUnits(sections, doc.numPages) : []), [sections, doc])
+  // lưu danh sách chặng vào sách để trang Tổng quan dùng (chỉ ghi khi có thay đổi)
+  useEffect(() => {
+    if (!units.length || !book) return
+    const plain = units.map(({ key, from, to, title }) => ({ key, from, to, title }))
+    if (JSON.stringify(plain) !== JSON.stringify(book.units ?? [])) void db.books.update(bookId, { units: plain })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [units, bookId, !!book])
   const progressKeys = useLiveQuery(
     async () => new Set((await db.progress.where('bookId').equals(bookId).toArray()).map((p) => p.unitKey)),
     [bookId],
@@ -112,7 +121,8 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
   useEffect(() => {
     if (!doc || !scale || !book || restored.current) return
     restored.current = true
-    scroller.current?.querySelector(`[data-page="${book.lastPage || 1}"]`)?.scrollIntoView({ block: 'start' })
+    const target = startPage && startPage <= doc.numPages ? startPage : book.lastPage || 1
+    scroller.current?.querySelector(`[data-page="${target}"]`)?.scrollIntoView({ block: 'start' })
   }, [doc, scale, book])
 
   // Theo dõi trang hiện tại
@@ -133,7 +143,12 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
 
   useEffect(() => {
     if (!restored.current) return
-    const t = setTimeout(() => db.books.update(bookId, { lastPage: page }), 400)
+    const t = setTimeout(() => {
+      db.books.update(bookId, { lastPage: page })
+      // tính 1 trang đã đọc mỗi khi dừng ở trang khác ≥ 0,4 s (lần mở sách đầu tiên không tính)
+      if (shownPage.current && shownPage.current !== page) void logActivity('pages')
+      shownPage.current = page
+    }, 400)
     return () => clearTimeout(t)
   }, [page, bookId])
 

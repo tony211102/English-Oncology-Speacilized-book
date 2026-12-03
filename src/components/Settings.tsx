@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { getSetting, setSetting } from '../lib/db'
 import { getProviderSlots, listModels, PROVIDER_LABEL, type ProviderSlot } from '../lib/gemini'
 import { listOpenAIModels, listRouterModels, pickDefaultOpenAI, pickDefaultRouter, type RouterModel } from '../lib/openai'
+import { BackupBox } from './BackupBox'
 
 /** Chọn model Gemini mặc định: bản "flash" mới nhất, ổn định. */
 function pickDefaultGemini(models: string[]) {
@@ -240,10 +241,12 @@ export function Settings({ onDone }: { onDone: () => void }) {
         modelHelp='Bản "mini" nhanh & rẻ, đủ tốt cho tra từ.'
       />
 
+      <BackupBox />
+
       <section className="card">
         <h3>Lưu ý riêng tư</h3>
         <p className="muted small">
-          Key chỉ lưu trong trình duyệt này. Khi tra từ, câu chứa từ đó được gửi tới nguồn AI đang dùng (Google / OpenRouter / OpenAI).
+          Key chỉ lưu trong trình duyệt này (file sao lưu không chứa key, trừ khi bạn tự tick “Kèm API key”). Khi tra từ, câu chứa từ đó được gửi tới nguồn AI đang dùng (Google / OpenRouter / OpenAI).
           Một số model miễn phí trên OpenRouter có thể dùng dữ liệu để cải thiện model — không dán thông tin bệnh nhân vào ô "Hỏi thêm".
         </p>
       </section>

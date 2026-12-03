@@ -1,5 +1,6 @@
 import { db, getSetting, setSetting, type BankQuestion, type Progress, type ProgressLevel, type QuizQuestion } from './db'
 import { generateJson } from './gemini'
+import { logActivity } from './activity'
 import { allText } from './abbr'
 import type { PDFDocumentProxy } from './pdf'
 import type { Section } from '../components/NotesPanel'
@@ -219,6 +220,8 @@ export async function recordAnswers(qs: BankQuestion[], picks: number[]) {
     for (const [i, q] of qs.entries())
       if (q.id) await db.questions.update(q.id, { seen: q.seen + 1, correct: q.correct + (picks[i] === q.answer ? 1 : 0), lastSeen: now })
   })
+  const answered = picks.filter((p) => p >= 0).length
+  if (answered) void logActivity('quiz', answered)
 }
 
 /* ---------- soạn dần mỗi ngày ---------- */
