@@ -326,3 +326,10 @@ mark { background: var(--mark); padding: 0 2px; border-radius: 2px; }
 .qz-exp.bad .qz-verdict { color: var(--danger); }
 .quiz-result { margin-top: 1.4rem; padding: 1rem; border-radius: 12px; border: 1px solid var(--line); background: var(--paper); display: flex; flex-direction: column; gap: 0.6rem; }
 .qr-score { font-size: 2rem; font-weight: 600; color: var(--accent); line-height: 1; }
+.daily-box { border: 1px solid var(--line); border-radius: 10px; padding: 0.6rem 0.8rem; margin-bottom: 1rem; display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.86rem; }
+.daily-row { display: flex; align-items: center; gap: 0.45rem; }
+.daily-row select { font: inherit; padding: 0 0.2rem; border: 1px solid var(--line); border-radius: 5px; background: var(--card); }
+.qcount { font-size: 0.72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.qcount.full { color: var(--accent); }
+.banner-in { background: var(--accent-2); border-radius: 8px; padding: 0.5rem 0.7rem; font-size: 0.86rem; margin-bottom: 0.8rem; cursor: pointer; }
+.quiz-run .empty { margin-top: 1rem; }

@@ -54,6 +54,7 @@ export function Library({ onOpen }: { onOpen: (id: number) => void }) {
     await db.cards.where("bookId").equals(id).delete()
     await db.annotations.where("bookId").equals(id).delete()
     await db.progress.where("bookId").equals(id).delete()
+    await db.questions.where("bookId").equals(id).delete()
     await db.books.delete(id)
   }
 

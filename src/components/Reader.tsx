@@ -7,7 +7,7 @@ import { PageView } from './PageView'
 import { LookupPanel } from './LookupPanel'
 import { NotesPanel, loadSections, type Section } from './NotesPanel'
 import { QuizPanel } from './QuizPanel'
-import { buildUnits, unitOf, type Unit } from '../lib/quiz'
+import { autoFill, buildUnits, unitOf, type Unit } from '../lib/quiz'
 
 type Panel =
   | { type: 'lookup'; picked: Picked & { page: number } }
@@ -59,6 +59,17 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
     [bookId],
   )
   const [justFinished, setJustFinished] = useState<Unit | null>(null)
+  const [bgStatus, setBgStatus] = useState('')
+
+  // Tự soạn dần câu hỏi (vài câu/ngày) cho các đoạn đã đọc – chạy nền, 1 request nhỏ mỗi lần
+  const maxRead = Math.max(page, book?.lastPage ?? 0)
+  useEffect(() => {
+    if (!doc || !units.length || !book) return
+    const t = setTimeout(() => void autoFill(doc, bookId, book.title, units, maxRead, setBgStatus), 8000)
+    return () => clearTimeout(t)
+    // chạy lại khi đọc sang chặng mới
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc, units, unitOf(units, maxRead)?.key])
   const dismissed = useRef(new Set<string>())
   const prevPage = useRef(0)
   useEffect(() => {
@@ -277,7 +288,7 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
             onClick={() => setPanel(panel?.type === 'quiz' ? null : { type: 'quiz' })}
             title="Quiz kiểm tra & tiến độ từng chặng đọc"
           >
-            🎯 Quiz
+            🎯 Quiz{bgStatus ? ' ⏳' : ''}
           </button>
           <button
             className={`btn small ${panel?.type === 'notes' ? 'saved' : ''}`}
@@ -347,6 +358,7 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
             units={units}
             currentPage={page}
             startKey={panel.startKey}
+            bgStatus={bgStatus}
             onGoTo={(p) => goTo(p)}
             onClose={() => setPanel(null)}
           />

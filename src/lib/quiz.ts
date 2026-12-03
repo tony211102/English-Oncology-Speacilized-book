@@ -1,4 +1,4 @@
-import { db, type Progress, type ProgressLevel, type QuizQuestion } from './db'
+import { db, getSetting, setSetting, type BankQuestion, type Progress, type ProgressLevel, type QuizQuestion } from './db'
 import { generateJson } from './gemini'
 import { allText } from './abbr'
 import type { PDFDocumentProxy } from './pdf'
@@ -101,41 +101,225 @@ const quizSchema = {
   required: ['questions'],
 }
 
-export async function generateQuiz(
+/**
+ * Soạn MỘT ÍT câu hỏi (mặc định 2) cho một chặng – request nhỏ nên nguồn miễn phí vẫn kịp trả lời.
+ * `kinds` = loại câu cần soạn; `avoid` = câu đã có trong ngân hàng để không lặp.
+ */
+export async function generateQuestions(
   doc: PDFDocumentProxy,
   u: Unit,
   bookTitle: string,
+  kinds: string[],
+  avoid: string[] = [],
   onStatus?: (s: string) => void,
+  /** đoạn thứ mấy của chặng (xoay vòng) – mỗi lần chỉ gửi ~5.000 ký tự cho nhẹ */
+  part = 0,
 ): Promise<{ questions: QuizQuestion[]; source: string }> {
-  const pages = await allText(doc)
-  let text = ''
-  for (let p = u.from; p <= u.to; p++) text += `\n[Page ${p}]\n${pages[p - 1] ?? ''}\n`
-  text = text.slice(0, 16000)
-  if (text.replace(/\[Page \d+\]|\s/g, '').length < 300) throw new Error('Đoạn này quá ít chữ để tạo câu hỏi.')
-  const n = u.to > u.from ? 5 : 4
+  const chunks = await unitChunks(doc, u)
+  const text = chunks[part % chunks.length]
+  if (!text || text.replace(/\[Page \d+\]|\s/g, '').length < 300) throw new Error('Đoạn này quá ít chữ để tạo câu hỏi.')
+  const want = kinds
+    .map((k) =>
+      k === 'clinical'
+        ? '1 "clinical" question: a brief patient vignette (age, sex, findings) whose answer requires applying the text'
+        : k === 'understanding'
+          ? '1 "understanding" question (why/how, mechanism, comparison)'
+          : '1 "recall" question on a key fact (definition, number, classification, risk factor, management)',
+    )
+    .join('\n- ')
 
-  const prompt = `You are a medical educator writing a short self-check quiz for a Vietnamese oncology resident who is reading the textbook "${bookTitle}" in English.
+  const prompt = `You are a medical educator writing self-check questions for a Vietnamese oncology resident reading the textbook "${bookTitle}" in English.
 
-The resident has just read the following pages (section: "${u.title}"). Text was extracted from a 2-column PDF, so lines may be slightly out of order; ignore running headers, figure/table fragments, author names and reference numbers.
+Text of the pages just read (section: "${u.title}"; extracted from a 2-column PDF, lines may be out of order; ignore running headers, author names, reference numbers):
 
 """${text}"""
 
-Write exactly ${n} multiple-choice questions IN ENGLISH, using ONLY facts stated in this text (no outside knowledge, no facts from other chapters):
-- ${n - 2} "recall" questions on key facts (definitions, numbers, classifications, risk factors, first-line management)
-- 1 "understanding" question (why/how, mechanism, comparison)
-- 1 "clinical" question: a brief patient vignette (age, sex, findings) whose correct answer requires applying the text.
-Rules: 4 options each, exactly one correct, plausible distractors from the same domain; vary the position of the correct answer; give the page number [Page N] where the supporting evidence is; quote the evidence verbatim. Do not invent numbers.`
+Write exactly ${kinds.length} multiple-choice question(s) IN ENGLISH using ONLY facts stated in this text:
+- ${want}
+Rules: 4 options, exactly one correct, plausible distractors; random position of the correct answer; give the page [Page N] of the evidence and quote it verbatim; do not invent numbers; keep explanations concise.${
+    avoid.length ? `\nDo NOT repeat or rephrase these existing questions; test DIFFERENT facts:\n${avoid.map((q) => `* ${q}`).join('\n')}` : ''
+  }`
 
   const { data, source } = await generateJson<{ questions: QuizQuestion[] }>(prompt, quizSchema, onStatus, { slow: true })
   const questions = (data.questions ?? [])
     .filter((q) => q.question && Array.isArray(q.options) && q.options.length >= 2)
-    .map((q) => ({
-      ...q,
-      kind: ['recall', 'understanding', 'clinical'].includes(q.kind) ? q.kind : 'recall',
-      options: q.options.slice(0, 4).map((o) => o.replace(/^\s*[A-Da-d][.)]\s+/, '')),
-      answer: Math.min(Math.max(0, Number(q.answer) || 0), Math.min(4, q.options.length) - 1),
-      page: q.page >= u.from && q.page <= u.to ? q.page : u.from,
-    }))
+    .map((q) => normalize(q, u))
   if (!questions.length) throw new Error('AI không tạo được câu hỏi. Thử lại nhé.')
   return { questions, source }
+}
+
+function normalize(q: QuizQuestion, u: Unit): QuizQuestion {
+  const options = q.options.slice(0, 4).map((o) => String(o).replace(/^\s*[A-Da-d][.)]\s+/, ''))
+  return {
+    kind: ['recall', 'understanding', 'clinical'].includes(q.kind) ? q.kind : 'recall',
+    question: String(q.question),
+    options,
+    answer: Math.min(Math.max(0, Number(q.answer) || 0), options.length - 1),
+    explanationVi: q.explanationVi ?? '',
+    explanationEn: q.explanationEn ?? '',
+    evidence: q.evidence ?? '',
+    page: q.page >= u.from && q.page <= u.to ? Number(q.page) : u.from,
+  }
+}
+
+/** Chia chữ của chặng thành các đoạn ~5.000 ký tự (cắt ở ranh giới câu), giữ nhãn [Page N]. */
+const CHUNK = 5000
+export async function unitChunks(doc: PDFDocumentProxy, u: Unit): Promise<string[]> {
+  const pages = await allText(doc)
+  const out: string[] = []
+  for (let p = u.from; p <= u.to; p++) {
+    let t = pages[p - 1] ?? ''
+    while (t.length > 0) {
+      let cut = t.length <= CHUNK ? t.length : t.lastIndexOf('. ', CHUNK) + 1 || CHUNK
+      if (t.length - cut < 1200) cut = t.length // phần thừa quá ngắn thì gộp luôn
+      out.push(`[Page ${p}]\n${t.slice(0, cut)}`)
+      t = t.slice(cut).trim()
+    }
+  }
+  return out.length ? out : ['']
+}
+
+/* ---------- ngân hàng câu hỏi ---------- */
+
+/** Mỗi chặng cần bao nhiêu câu thì coi là "đủ" (tự soạn dần đến mức này). */
+export const TARGET_PER_UNIT = 5
+
+export const bankFor = (bookId: number, unitKey: string) => db.questions.where('[bookId+unitKey]').equals([bookId, unitKey]).toArray()
+
+/** Loại câu nên soạn tiếp: ưu tiên có 1 câu lâm sàng, 1 câu hiểu, còn lại ghi nhớ. */
+export function nextKinds(existing: QuizQuestion[], n: number) {
+  const have = (k: string) => existing.filter((q) => q.kind === k).length
+  const out: string[] = []
+  if (!have('clinical')) out.push('clinical')
+  if (!have('understanding')) out.push('understanding')
+  while (out.length < n) out.push('recall')
+  return out.slice(0, n)
+}
+
+export async function addToBank(bookId: number, u: Unit, qs: QuizQuestion[], source: string) {
+  const old = new Set((await bankFor(bookId, u.key)).map((q) => q.question.trim().toLowerCase()))
+  const fresh = qs.filter((q) => !old.has(q.question.trim().toLowerCase()))
+  await db.questions.bulkAdd(fresh.map((q) => ({ ...q, bookId, unitKey: u.key, source, createdAt: Date.now(), seen: 0, correct: 0 })))
+  return fresh.length
+}
+
+/** Chọn tối đa n câu cho 1 lượt: câu chưa làm / hay sai lên trước, luôn kèm 1 câu lâm sàng nếu có. */
+export function pickForRound(bank: BankQuestion[], n = 5): BankQuestion[] {
+  const score = (q: BankQuestion) => (q.seen ? q.correct / q.seen : -1) + Math.random() * 0.3
+  const sorted = [...bank].sort((a, b) => score(a) - score(b))
+  const picked = sorted.slice(0, n)
+  const clinical = sorted.find((q) => q.kind === 'clinical')
+  if (clinical && !picked.includes(clinical)) picked[picked.length - 1] = clinical
+  return picked.sort((a, b) => a.page - b.page)
+}
+
+export async function recordAnswers(qs: BankQuestion[], picks: number[]) {
+  const now = Date.now()
+  await db.transaction('rw', db.questions, async () => {
+    for (const [i, q] of qs.entries())
+      if (q.id) await db.questions.update(q.id, { seen: q.seen + 1, correct: q.correct + (picks[i] === q.answer ? 1 : 0), lastSeen: now })
+  })
+}
+
+/* ---------- soạn dần mỗi ngày ---------- */
+
+const today = () => new Date().toLocaleDateString('sv') // YYYY-MM-DD theo giờ máy
+export async function getDaily() {
+  const limit = Number((await getSetting('quizDailyLimit')) || 6)
+  const on = (await getSetting('quizAutoGen')) !== 'off'
+  let used = 0
+  try {
+    const d = JSON.parse((await getSetting('quizGenDaily')) || '{}')
+    if (d.date === today()) used = d.count ?? 0
+  } catch {
+    /* bỏ qua */
+  }
+  return { on, limit, used, left: Math.max(0, limit - used) }
+}
+async function bumpDaily(n: number) {
+  const { used } = await getDaily()
+  await setSetting('quizGenDaily', JSON.stringify({ date: today(), count: used + n }))
+}
+
+/** Soạn thêm câu cho một chặng (bấm tay hoặc tự động). Trả về số câu mới. */
+export async function growUnit(doc: PDFDocumentProxy, bookId: number, bookTitle: string, u: Unit, n = 2, onStatus?: (s: string) => void) {
+  const bank = await bankFor(bookId, u.key)
+  const part = Math.floor(bank.length / 2) + Math.floor(Math.random() * 2) // xoay vòng các đoạn
+  const { questions, source } = await generateQuestions(doc, u, bookTitle, nextKinds(bank, n), bank.map((q) => q.question), onStatus, part)
+  const added = await addToBank(bookId, u, questions, source)
+  await bumpDaily(questions.length)
+  return added
+}
+
+let filling = false
+/**
+ * Tự soạn dần: với các chặng ĐÃ ĐỌC còn thiếu câu, mỗi lần soạn 2 câu, cho đến khi
+ * hết hạn mức trong ngày. Gặp lỗi (nguồn AI bận) thì dừng, hôm sau/lần sau mở sách làm tiếp.
+ */
+export async function autoFill(doc: PDFDocumentProxy, bookId: number, bookTitle: string, units: Unit[], readUpTo: number, onStatus: (s: string) => void) {
+  if (filling) return
+  filling = true
+  try {
+    for (;;) {
+      const d = await getDaily()
+      if (!d.on || d.left <= 0) break
+      let target: Unit | undefined
+      let have = 0
+      for (const u of units.filter((x) => x.from <= readUpTo)) {
+        have = (await bankFor(bookId, u.key)).length
+        if (have < TARGET_PER_UNIT) {
+          target = u
+          break
+        }
+      }
+      if (!target) break
+      onStatus(`Đang soạn dần câu hỏi cho tr. ${target.from}–${target.to}…`)
+      try {
+        await growUnit(doc, bookId, bookTitle, target, Math.min(2, d.left, TARGET_PER_UNIT - have))
+      } catch {
+        break
+      }
+    }
+  } finally {
+    filling = false
+    onStatus('')
+  }
+}
+
+/* ---------- nhập / xuất ngân hàng câu hỏi (JSON) ---------- */
+
+export async function exportBank(bookId: number, bookTitle: string) {
+  const qs = await db.questions.where('bookId').equals(bookId).toArray()
+  return JSON.stringify(
+    {
+      format: 'medreader-questions/1',
+      book: bookTitle,
+      questions: qs.map(({ id: _id, bookId: _b, ...q }) => q),
+    },
+    null,
+    2,
+  )
+}
+
+/**
+ * Nhập câu hỏi từ file JSON: { questions: [{ question, options[4], answer (0-3), page, kind?, explanationVi?, explanationEn?, evidence?, unitKey? }] }.
+ * Câu không có unitKey được xếp vào chặng theo số trang. Bỏ câu trùng.
+ */
+export async function importBank(bookId: number, units: Unit[], json: string) {
+  const data = JSON.parse(json)
+  const list: (QuizQuestion & { unitKey?: string; source?: string })[] = Array.isArray(data) ? data : data.questions
+  if (!Array.isArray(list)) throw new Error('File không đúng định dạng (cần mảng "questions").')
+  let added = 0
+  let skipped = 0
+  for (const raw of list) {
+    const u = units.find((x) => x.key === raw.unitKey) ?? unitOf(units, Number(raw.page))
+    if (!u || !raw.question || !Array.isArray(raw.options) || raw.options.length < 2) {
+      skipped++
+      continue
+    }
+    const n = await addToBank(bookId, u, [normalize(raw, u)], raw.source || 'Nhập từ file')
+    if (n) added++
+    else skipped++
+  }
+  return { added, skipped }
 }

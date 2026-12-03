@@ -111,6 +111,18 @@ export interface QuizAttempt {
   source?: string
 }
 
+/** Một câu hỏi trong ngân hàng câu hỏi của sách (tạo dần, dùng lại nhiều lần). */
+export interface BankQuestion extends QuizQuestion {
+  id?: number
+  bookId: number
+  unitKey: string
+  source: string
+  createdAt: number
+  seen: number
+  correct: number
+  lastSeen?: number
+}
+
 /** Tiến độ một chặng đọc (một mục hoặc ~2 trang) của một cuốn sách. */
 export interface Progress {
   key: string // `${bookId}|${unitKey}`
@@ -138,6 +150,7 @@ export const db = new Dexie('med-reader') as Dexie & {
   settings: EntityTable<Setting, 'key'>
   annotations: EntityTable<Annotation, 'id'>
   progress: EntityTable<Progress, 'key'>
+  questions: EntityTable<BankQuestion, 'id'>
 }
 
 db.version(1).stores({
@@ -153,6 +166,10 @@ db.version(2).stores({
 
 db.version(3).stores({
   progress: 'key, bookId, updatedAt',
+})
+
+db.version(4).stores({
+  questions: '++id, bookId, [bookId+unitKey], createdAt',
 })
 
 export async function getSetting(key: string): Promise<string> {
