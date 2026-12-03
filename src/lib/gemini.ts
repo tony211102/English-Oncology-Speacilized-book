@@ -1,5 +1,5 @@
 import { db, getSetting, setSetting, type Explanation } from './db'
-import { hasOpenAI, openaiJson } from './openai'
+import { compatJson, hasProvider, PROVIDERS } from './openai'
 
 const API = 'https://generativelanguage.googleapis.com/v1beta'
 
@@ -166,33 +166,55 @@ async function geminiJson<T>(prompt: string, schema: object, onStatus?: StatusFn
   throw lastErr ?? new GeminiError('Gemini không phản hồi.')
 }
 
-export type ProviderOrder = 'gemini-first' | 'openai-first' | 'gemini-only' | 'openai-only'
+export type ProviderId = 'gemini' | 'openrouter' | 'openai'
+export interface ProviderSlot {
+  id: ProviderId
+  on: boolean
+}
+export const PROVIDER_LABEL: Record<ProviderId, string> = { gemini: 'Gemini', openrouter: 'OpenRouter', openai: 'OpenAI' }
+const DEFAULT_SLOTS: ProviderSlot[] = [
+  { id: 'gemini', on: true },
+  { id: 'openrouter', on: true },
+  { id: 'openai', on: true },
+]
+
+/** Thứ tự + bật/tắt các nguồn AI (lưu trong Cài đặt). */
+export async function getProviderSlots(): Promise<ProviderSlot[]> {
+  try {
+    const saved: ProviderSlot[] = JSON.parse((await getSetting('providerSlots')) || '[]')
+    const ids = new Set(saved.map((s) => s.id))
+    return [...saved.filter((s) => s.id in PROVIDER_LABEL), ...DEFAULT_SLOTS.filter((d) => !ids.has(d.id))]
+  } catch {
+    return DEFAULT_SLOTS
+  }
+}
+
+async function isReady(id: ProviderId) {
+  if (id === 'gemini') return !!(await getSetting('geminiKey')) && !!(await getSetting('geminiModel'))
+  return hasProvider(id)
+}
 
 /**
- * Bộ điều phối: thử nguồn ưu tiên trước, lỗi/quá tải/chậm thì chuyển sang nguồn còn lại.
- * Trả về kèm tên nguồn đã trả lời (để hiện trong sidebar).
+ * Bộ điều phối: thử lần lượt các nguồn theo thứ tự trong Cài đặt;
+ * nguồn nào lỗi/quá tải/chậm thì chuyển sang nguồn kế tiếp.
  */
 async function generateJson<T>(prompt: string, schema: object, onStatus?: StatusFn): Promise<{ data: T; source: string }> {
-  const order = ((await getSetting('providerOrder')) || 'gemini-first') as ProviderOrder
-  const gemOk = !!(await getSetting('geminiKey'))
-  const oaOk = await hasOpenAI()
-  let plan: ('gemini' | 'openai')[] =
-    order === 'openai-first' ? ['openai', 'gemini'] : order === 'gemini-only' ? ['gemini'] : order === 'openai-only' ? ['openai'] : ['gemini', 'openai']
-  plan = plan.filter((p) => (p === 'gemini' ? gemOk : oaOk))
-  if (!plan.length) throw new GeminiError('Chưa có API key nào. Vào ⚙︎ Cài đặt để dán key Gemini hoặc OpenAI.')
+  const plan: ProviderId[] = []
+  for (const s of await getProviderSlots()) if (s.on && (await isReady(s.id))) plan.push(s.id)
+  if (!plan.length) throw new GeminiError('Chưa có nguồn AI nào được cài. Vào ⚙︎ Cài đặt để dán key (Gemini, OpenRouter hoặc OpenAI).')
 
   let lastErr: Error | null = null
   for (const [i, p] of plan.entries()) {
     const hasBackup = i < plan.length - 1
-    if (i > 0) onStatus?.(`${plan[i - 1] === 'gemini' ? 'Gemini' : 'OpenAI'} chưa trả lời được, chuyển sang ${p === 'gemini' ? 'Gemini' : 'OpenAI'}…`)
+    if (i > 0) onStatus?.(`${PROVIDER_LABEL[plan[i - 1]]} chưa trả lời được, chuyển sang ${PROVIDER_LABEL[p]}…`)
+    else onStatus?.(`Đang hỏi ${PROVIDER_LABEL[p]}…`)
     try {
       if (p === 'gemini') {
         const r = await geminiJson<T>(prompt, schema, onStatus, hasBackup)
         return { data: r.data, source: `Gemini · ${r.model}` }
       }
-      onStatus?.(i === 0 ? 'Đang hỏi OpenAI…' : `Đang hỏi OpenAI…`)
-      const r = await openaiJson<T>(prompt, schema)
-      return { data: r.data, source: `OpenAI · ${r.model}` }
+      const r = await compatJson<T>(p, prompt, schema)
+      return { data: r.data, source: `${PROVIDERS[p].label} · ${r.model}` }
     } catch (e) {
       lastErr = e as Error
     }

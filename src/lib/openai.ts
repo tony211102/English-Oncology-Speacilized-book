@@ -1,54 +1,126 @@
 import { getSetting, setSetting } from './db'
 
-const API = 'https://api.openai.com/v1'
+/**
+ * Kết nối các dịch vụ dùng chuẩn "OpenAI-compatible": OpenAI và OpenRouter.
+ */
+export type CompatId = 'openai' | 'openrouter'
 
-export class OpenAIError extends Error {}
+interface ProviderCfg {
+  id: CompatId
+  label: string
+  base: string
+  keyName: string
+  modelName: string
+  extraHeaders?: Record<string, string>
+}
 
-/** Model không dùng để chat văn bản */
+export const PROVIDERS: Record<CompatId, ProviderCfg> = {
+  openai: { id: 'openai', label: 'OpenAI', base: 'https://api.openai.com/v1', keyName: 'openaiKey', modelName: 'openaiModel' },
+  openrouter: {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    base: 'https://openrouter.ai/api/v1',
+    keyName: 'openrouterKey',
+    modelName: 'openrouterModel',
+    extraHeaders: { 'X-Title': 'MedReader' },
+  },
+}
+
+export class CompatError extends Error {}
+/** giữ tên cũ cho các chỗ đang dùng */
+export const OpenAIError = CompatError
+
+/** Thông tin model OpenRouter (giá, khả năng trả JSON có cấu trúc) */
+export interface RouterModel {
+  id: string
+  free: boolean
+  structured: boolean
+}
+
 const NON_CHAT = /audio|realtime|tts|transcribe|whisper|image|dall-e|embedding|moderation|search|instruct|codex|computer|babbage|davinci|sora/i
 
-/** Liệt kê các model chat mà key này dùng được (mới nhất trước). */
-export async function listOpenAIModels(key: string): Promise<string[]> {
-  const res = await fetch(`${API}/models`, { headers: { Authorization: `Bearer ${key}` } })
-  if (!res.ok) throw new OpenAIError(await errorText(res))
-  const data = await res.json()
-  const models: string[] = (data.data ?? [])
-    .filter((m: { id: string }) => /^(gpt|o\d)/.test(m.id) && !NON_CHAT.test(m.id))
-    .sort((a: { created: number }, b: { created: number }) => b.created - a.created)
-    .map((m: { id: string }) => m.id)
-  await setSetting('openaiModels', JSON.stringify(models))
-  return models
-}
-
-/** Mặc định: bản "mini" mới nhất (nhanh, rẻ, đủ tốt cho tra từ), bỏ bản có ngày cụ thể. */
-export function pickDefaultOpenAI(models: string[]) {
-  const plain = models.filter((m) => !/\d{4}-\d{2}-\d{2}|preview|chat-latest/.test(m))
-  return (
-    plain.find((m) => /^gpt.*-mini$/.test(m)) ??
-    plain.find((m) => /mini/.test(m) && !/nano/.test(m)) ??
-    plain[0] ??
-    models[0] ??
-    ''
-  )
-}
-
-async function errorText(res: Response) {
+async function errorText(p: ProviderCfg, res: Response) {
   let msg = res.statusText
   try {
     msg = (await res.json())?.error?.message ?? msg
   } catch {
     /* bỏ qua */
   }
-  if (res.status === 401) return 'OpenAI API key không hợp lệ. Kiểm tra lại trong ⚙︎ Cài đặt.'
+  if (res.status === 401) return `${p.label} API key không hợp lệ. Kiểm tra lại trong ⚙︎ Cài đặt.`
+  if (res.status === 402) return `${p.label}: tài khoản hết tiền/credit cho model này. Chọn model miễn phí (:free) hoặc nạp thêm.`
   if (res.status === 429)
-    return /quota|billing/i.test(msg)
-      ? 'Tài khoản OpenAI API hết tiền/hạn mức. Nạp thêm tại platform.openai.com → Billing.'
-      : 'OpenAI đang giới hạn số lượt. Đợi một chút rồi thử lại.'
-  if (res.status >= 500) return 'Máy chủ OpenAI đang lỗi/quá tải. Thử lại sau vài giây.'
-  return `OpenAI báo lỗi (${res.status}): ${msg}`
+    return /quota|billing|credit/i.test(msg)
+      ? `${p.label}: hết tiền/hạn mức. Kiểm tra mục Billing/Credits.`
+      : `${p.label} đang giới hạn số lượt (model miễn phí hay bị). Đợi một chút rồi thử lại.`
+  if (res.status >= 500) return `Máy chủ ${p.label} đang lỗi/quá tải. Thử lại sau vài giây.`
+  return `${p.label} báo lỗi (${res.status}): ${msg}`
 }
 
-/** Đổi schema kiểu Gemini (STRING/OBJECT…) sang JSON Schema "strict" của OpenAI. */
+// ---------------- danh sách model ----------------
+
+export async function listOpenAIModels(key: string): Promise<string[]> {
+  const p = PROVIDERS.openai
+  const res = await fetch(`${p.base}/models`, { headers: { Authorization: `Bearer ${key}` } })
+  if (!res.ok) throw new CompatError(await errorText(p, res))
+  const data = await res.json()
+  const models: string[] = (data.data ?? [])
+    .filter((m: { id: string }) => /^(gpt|o\d)/.test(m.id) && !NON_CHAT.test(m.id))
+    .sort((a: { created: number }, b: { created: number }) => b.created - a.created)
+    .map((m: { id: string }) => m.id)
+  return models
+}
+
+export function pickDefaultOpenAI(models: string[]) {
+  const plain = models.filter((m) => !/\d{4}-\d{2}-\d{2}|preview|chat-latest/.test(m))
+  return plain.find((m) => /^gpt.*-mini$/.test(m)) ?? plain.find((m) => /mini/.test(m) && !/nano/.test(m)) ?? plain[0] ?? models[0] ?? ''
+}
+
+/** Kiểm tra key OpenRouter (danh sách model là công khai nên phải kiểm tra key riêng). */
+async function checkRouterKey(key: string) {
+  const p = PROVIDERS.openrouter
+  const res = await fetch(`${p.base}/key`, { headers: { Authorization: `Bearer ${key}` } })
+  if (!res.ok) throw new CompatError(await errorText(p, res))
+}
+
+export async function listRouterModels(key: string): Promise<RouterModel[]> {
+  await checkRouterKey(key)
+  const res = await fetch(`${PROVIDERS.openrouter.base}/models`)
+  if (!res.ok) throw new CompatError(await errorText(PROVIDERS.openrouter, res))
+  const data = await res.json()
+  type Raw = {
+    id: string
+    created?: number
+    pricing?: { prompt?: string; completion?: string }
+    supported_parameters?: string[]
+    architecture?: { output_modalities?: string[] }
+  }
+  const list: RouterModel[] = (data.data ?? [])
+    .filter((m: Raw) => !m.architecture?.output_modalities || m.architecture.output_modalities.includes('text'))
+    .filter((m: Raw) => !/image|audio|embed|tts|vision-only/i.test(m.id))
+    .sort((a: Raw, b: Raw) => (b.created ?? 0) - (a.created ?? 0))
+    .map((m: Raw) => ({
+      id: m.id,
+      free: m.id.endsWith(':free') || (Number(m.pricing?.prompt) === 0 && Number(m.pricing?.completion) === 0),
+      structured: !!m.supported_parameters?.some((s) => s === 'structured_outputs' || s === 'response_format'),
+    }))
+  await setSetting('openrouterModels', JSON.stringify(list))
+  return list
+}
+
+/** Mặc định: model MIỄN PHÍ, hỗ trợ trả JSON, ưu tiên các dòng model lớn quen thuộc. */
+export function pickDefaultRouter(models: RouterModel[]) {
+  const free = models.filter((m) => m.free && m.structured && m.id !== 'openrouter/auto')
+  const rank = (id: string) => {
+    const order = [/google\/gemini/, /openai\/gpt/, /google\/gemma-4-31b/, /deepseek/, /qwen/, /meta-llama\/llama/, /google\/gemma/, /mistral/, /nvidia/]
+    const i = order.findIndex((r) => r.test(id))
+    return i < 0 ? order.length : i
+  }
+  return [...free].sort((a, b) => rank(a.id) - rank(b.id))[0]?.id ?? models.find((m) => m.free)?.id ?? ''
+}
+
+// ---------------- gọi model ----------------
+
+/** Đổi schema kiểu Gemini (STRING/OBJECT…) sang JSON Schema "strict". */
 function toJsonSchema(s: Record<string, unknown>): Record<string, unknown> {
   const type = String(s.type).toLowerCase()
   if (type === 'object') {
@@ -61,35 +133,59 @@ function toJsonSchema(s: Record<string, unknown>): Record<string, unknown> {
   return { type, ...(s.description ? { description: s.description } : {}) }
 }
 
-/** Model không nhận tuỳ chọn reasoning_effort → gửi không kèm */
-const noReasoningOpt = new Set<string>()
-
-export async function hasOpenAI() {
-  return !!(await getSetting('openaiKey')) && !!(await getSetting('openaiModel'))
+/** Lấy khối JSON đầu tiên trong câu trả lời (khi model không hỗ trợ JSON có cấu trúc). */
+function extractJson(text: string) {
+  const cleaned = text.replace(/```(?:json)?/g, '')
+  const a = cleaned.indexOf('{')
+  const b = cleaned.lastIndexOf('}')
+  return JSON.parse(a >= 0 && b > a ? cleaned.slice(a, b + 1) : cleaned)
 }
 
-export async function openaiJson<T>(prompt: string, schema: object): Promise<{ data: T; model: string }> {
-  const key = await getSetting('openaiKey')
-  const model = await getSetting('openaiModel')
-  if (!key || !model) throw new OpenAIError('Chưa cài OpenAI API key trong ⚙︎ Cài đặt.')
+const noReasoningOpt = new Set<string>()
+const noSchemaOpt = new Set<string>()
 
-  const send = async (withReasoning: boolean) => {
+export async function hasProvider(id: CompatId) {
+  const p = PROVIDERS[id]
+  return !!(await getSetting(p.keyName)) && !!(await getSetting(p.modelName))
+}
+
+export async function compatJson<T>(id: CompatId, prompt: string, schema: object): Promise<{ data: T; model: string }> {
+  const p = PROVIDERS[id]
+  const key = await getSetting(p.keyName)
+  const model = await getSetting(p.modelName)
+  if (!key || !model) throw new CompatError(`Chưa cài ${p.label} API key trong ⚙︎ Cài đặt.`)
+
+  let structured = !noSchemaOpt.has(model)
+  if (id === 'openrouter' && structured) {
+    try {
+      const list: RouterModel[] = JSON.parse((await getSetting('openrouterModels')) || '[]')
+      const info = list.find((m) => m.id === model)
+      if (info && !info.structured) structured = false
+    } catch {
+      /* bỏ qua */
+    }
+  }
+  const jsonSchema = toJsonSchema(schema as Record<string, unknown>)
+
+  const send = async (useSchema: boolean, useReasoning: boolean) => {
     const ac = new AbortController()
     const timer = setTimeout(() => ac.abort(), 30000)
+    const content = useSchema
+      ? prompt
+      : `${prompt}\n\nCHỈ trả về một đối tượng JSON hợp lệ (không giải thích thêm) theo JSON Schema sau:\n${JSON.stringify(jsonSchema)}`
     try {
-      return await fetch(`${API}/chat/completions`, {
+      return await fetch(`${p.base}/chat/completions`, {
         method: 'POST',
         signal: ac.signal,
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, ...(p.extraHeaders ?? {}) },
         body: JSON.stringify({
           model,
-          messages: [{ role: 'user', content: prompt }],
-          response_format: {
-            type: 'json_schema',
-            json_schema: { name: 'answer', strict: true, schema: toJsonSchema(schema as Record<string, unknown>) },
-          },
-          // tra từ không cần suy luận dài → nhanh hơn
-          ...(withReasoning ? { reasoning_effort: 'minimal' } : {}),
+          messages: [{ role: 'user', content }],
+          ...(useSchema
+            ? { response_format: { type: 'json_schema', json_schema: { name: 'answer', strict: true, schema: jsonSchema } } }
+            : {}),
+          ...(useReasoning && id === 'openai' ? { reasoning_effort: 'minimal' } : {}),
+          ...(id === 'openrouter' ? { reasoning: { effort: 'low', exclude: true } } : {}),
         }),
       })
     } finally {
@@ -99,25 +195,35 @@ export async function openaiJson<T>(prompt: string, schema: object): Promise<{ d
 
   let res: Response
   try {
-    res = await send(!noReasoningOpt.has(model))
-    if (res.status === 400 && !noReasoningOpt.has(model)) {
+    res = await send(structured, !noReasoningOpt.has(model))
+    if (res.status === 400) {
       const msg = await res.clone().text()
-      if (/reasoning/i.test(msg)) {
+      if (/reasoning/i.test(msg) && !noReasoningOpt.has(model)) {
         noReasoningOpt.add(model)
-        res = await send(false)
+        res = await send(structured, false)
+      } else if (structured && /response_format|json_schema|structured/i.test(msg)) {
+        noSchemaOpt.add(model)
+        structured = false
+        res = await send(false, false)
       }
     }
   } catch (e) {
-    if ((e as Error).name === 'AbortError') throw new OpenAIError('OpenAI phản hồi quá chậm. Bấm Thử lại.')
-    throw new OpenAIError('Không kết nối được OpenAI. Kiểm tra mạng Internet.')
+    if ((e as Error).name === 'AbortError') throw new CompatError(`${p.label} phản hồi quá chậm. Bấm Thử lại.`)
+    throw new CompatError(`Không kết nối được ${p.label}. Kiểm tra mạng Internet.`)
   }
-  if (!res.ok) throw new OpenAIError(await errorText(res))
+  if (!res.ok) throw new CompatError(await errorText(p, res))
   const j = await res.json()
+  if (j?.error) throw new CompatError(`${p.label} báo lỗi: ${j.error.message ?? 'không rõ'}`)
   const msg = j?.choices?.[0]?.message
-  if (msg?.refusal) throw new OpenAIError('OpenAI từ chối trả lời câu này.')
+  if (msg?.refusal) throw new CompatError(`${p.label} từ chối trả lời câu này.`)
   try {
-    return { data: JSON.parse(msg?.content ?? '') as T, model }
+    const text: string = msg?.content ?? ''
+    return { data: (structured ? JSON.parse(text) : extractJson(text)) as T, model: j?.model ?? model }
   } catch {
-    throw new OpenAIError('Không đọc được câu trả lời của OpenAI. Bấm Thử lại.')
+    throw new CompatError(`Không đọc được câu trả lời của ${p.label}. Bấm Thử lại hoặc đổi model.`)
   }
 }
+
+/** tương thích tên cũ */
+export const hasOpenAI = () => hasProvider('openai')
+export const openaiJson = <T,>(prompt: string, schema: object) => compatJson<T>('openai', prompt, schema)

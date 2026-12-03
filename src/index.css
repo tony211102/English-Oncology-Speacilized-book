@@ -236,3 +236,9 @@ mark { background: var(--mark); padding: 0 2px; border-radius: 2px; }
 .order-item.on { border-color: var(--accent); background: var(--accent-2); }
 .order-item input { margin-top: 0.25rem; }
 .source { font-size: 0.72rem; color: var(--muted); margin-top: 0.4rem; text-align: right; }
+.order-item { align-items: center; }
+.order-num { width: 22px; height: 22px; border-radius: 50%; background: var(--paper-2); display: grid; place-items: center; font-size: 0.78rem; font-weight: 600; }
+.order-item.on .order-num { background: var(--accent); color: #fff; }
+.order-name { display: flex; align-items: center; gap: 0.4rem; font-weight: 500; cursor: pointer; }
+.model-row select { max-width: 100%; flex: 1; min-width: 0; }
+.model-row { flex-wrap: wrap; }

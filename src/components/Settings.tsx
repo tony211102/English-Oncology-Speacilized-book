@@ -1,15 +1,20 @@
 import { useEffect, useState } from 'react'
 import { getSetting, setSetting } from '../lib/db'
-import { listModels, type ProviderOrder } from '../lib/gemini'
-import { listOpenAIModels, pickDefaultOpenAI } from '../lib/openai'
+import { getProviderSlots, listModels, PROVIDER_LABEL, type ProviderSlot } from '../lib/gemini'
+import { listOpenAIModels, listRouterModels, pickDefaultOpenAI, pickDefaultRouter, type RouterModel } from '../lib/openai'
 
-/** Chọn model mặc định: ưu tiên bản "flash" mới nhất, ổn định (rẻ & nhanh, đủ tốt cho tra từ). */
-function pickDefault(models: string[]) {
+/** Chọn model Gemini mặc định: bản "flash" mới nhất, ổn định. */
+function pickDefaultGemini(models: string[]) {
   const stable = models.filter((m) => !/preview|exp|tts|image|live|embedding|audio|thinking|omni/i.test(m))
   const flash = stable.filter((m) => /flash/.test(m) && !/lite/.test(m))
-  const byVersion = (a: string, b: string) =>
-    parseFloat(b.match(/gemini-(\d+(\.\d+)?)/)?.[1] ?? '0') - parseFloat(a.match(/gemini-(\d+(\.\d+)?)/)?.[1] ?? '0')
-  return flash.sort(byVersion)[0] ?? stable.sort(byVersion)[0] ?? models[0] ?? ''
+  const v = (m: string) => parseFloat(m.match(/gemini-(\d+(\.\d+)?)/)?.[1] ?? '0')
+  return flash.sort((a, b) => v(b) - v(a))[0] ?? stable[0] ?? models[0] ?? ''
+}
+
+interface ModelOpt {
+  id: string
+  free?: boolean
+  structured?: boolean
 }
 
 interface ProviderBoxProps {
@@ -18,18 +23,21 @@ interface ProviderBoxProps {
   placeholder: string
   keyName: string
   modelName: string
-  list: (key: string) => Promise<string[]>
-  pick: (models: string[]) => string
-  modelHelp: string
+  list: (key: string) => Promise<ModelOpt[]>
+  pick: (models: ModelOpt[]) => string
+  modelHelp: React.ReactNode
+  /** hiện ô "chỉ model miễn phí" (OpenRouter) */
+  freeFilter?: boolean
 }
 
-/** Ô nhập key + chọn model cho một nhà cung cấp AI */
-function ProviderBox({ title, help, placeholder, keyName, modelName, list, pick, modelHelp }: ProviderBoxProps) {
+/** Ô nhập key + chọn model cho một nguồn AI */
+function ProviderBox({ title, help, placeholder, keyName, modelName, list, pick, modelHelp, freeFilter }: ProviderBoxProps) {
   const [key, setKey] = useState('')
   const [model, setModel] = useState('')
-  const [models, setModels] = useState<string[]>([])
+  const [models, setModels] = useState<ModelOpt[]>([])
   const [status, setStatus] = useState('')
   const [show, setShow] = useState(false)
+  const [onlyFree, setOnlyFree] = useState(true)
 
   useEffect(() => {
     ;(async () => {
@@ -46,7 +54,7 @@ function ProviderBox({ title, help, placeholder, keyName, modelName, list, pick,
       const ms = await list(key.trim())
       if (!ms.length) throw new Error('Key hợp lệ nhưng không thấy model nào dùng được.')
       setModels(ms)
-      const m = model && ms.includes(model) ? model : pick(ms)
+      const m = model && ms.some((x) => x.id === model) ? model : pick(ms)
       setModel(m)
       await setSetting(keyName, key.trim())
       await setSetting(modelName, m)
@@ -65,6 +73,10 @@ function ProviderBox({ title, help, placeholder, keyName, modelName, list, pick,
     setModels([])
     setStatus('Đã xoá key.')
   }
+
+  const shown = freeFilter && onlyFree ? models.filter((m) => m.free || m.id === model) : models
+  const label = (m: ModelOpt) =>
+    m.id + (freeFilter ? (m.free ? '  · miễn phí' : '  · trả phí') + (m.structured === false ? ' · (JSON kém)' : '') : '')
 
   return (
     <section className="card">
@@ -94,10 +106,15 @@ function ProviderBox({ title, help, placeholder, keyName, modelName, list, pick,
               setStatus(`✓ Đã chọn ${e.target.value}`)
             }}
           >
-            {models.map((m) => (
-              <option key={m} value={m}>{m}</option>
+            {shown.map((m) => (
+              <option key={m.id} value={m.id}>{label(m)}</option>
             ))}
           </select>
+          {freeFilter && (
+            <label className="small muted">
+              <input type="checkbox" checked={onlyFree} onChange={(e) => setOnlyFree(e.target.checked)} /> chỉ model miễn phí
+            </label>
+          )}
           {key && <button className="link-btn danger" onClick={remove}>Xoá key</button>}
         </div>
       )}
@@ -106,22 +123,68 @@ function ProviderBox({ title, help, placeholder, keyName, modelName, list, pick,
   )
 }
 
-const ORDERS: { id: ProviderOrder; label: string; desc: string }[] = [
-  { id: 'gemini-first', label: 'Gemini trước, OpenAI dự phòng', desc: 'Gemini lỗi/quá tải/chậm quá 10 giây → tự chuyển sang OpenAI.' },
-  { id: 'openai-first', label: 'OpenAI trước, Gemini dự phòng', desc: 'Thường nhanh & ổn định hơn; tốn tiền OpenAI cho mỗi lượt tra.' },
-  { id: 'gemini-only', label: 'Chỉ dùng Gemini', desc: '' },
-  { id: 'openai-only', label: 'Chỉ dùng OpenAI', desc: '' },
-]
+const geminiList = async (k: string) => (await listModels(k)).map((id) => ({ id }))
+const openaiList = async (k: string) => (await listOpenAIModels(k)).map((id) => ({ id }))
+const routerList = (k: string): Promise<ModelOpt[]> => listRouterModels(k)
 
-export function Settings({ onDone }: { onDone: () => void }) {
-  const [order, setOrder] = useState<ProviderOrder>('gemini-first')
+function ProviderOrder() {
+  const [slots, setSlots] = useState<ProviderSlot[]>([])
+  const [ready, setReady] = useState<Record<string, boolean>>({})
+
   useEffect(() => {
-    getSetting('providerOrder').then((o) => o && setOrder(o as ProviderOrder))
+    getProviderSlots().then(setSlots)
+    const t = setInterval(async () => {
+      setReady({
+        gemini: !!(await getSetting('geminiKey')),
+        openrouter: !!(await getSetting('openrouterKey')),
+        openai: !!(await getSetting('openaiKey')),
+      })
+    }, 1000)
+    return () => clearInterval(t)
   }, [])
 
+  async function save(next: ProviderSlot[]) {
+    setSlots(next)
+    await setSetting('providerSlots', JSON.stringify(next))
+  }
+  function move(i: number, d: number) {
+    const j = i + d
+    if (j < 0 || j >= slots.length) return
+    const next = [...slots]
+    ;[next[i], next[j]] = [next[j], next[i]]
+    save(next)
+  }
+
+  return (
+    <section className="card">
+      <h3>Thứ tự dùng AI</h3>
+      <p className="muted small">App hỏi nguồn số 1 trước; nếu lỗi, quá tải hoặc chậm thì tự chuyển sang nguồn kế tiếp.</p>
+      <div className="order-list">
+        {slots.map((s, i) => (
+          <div key={s.id} className={`order-item ${s.on ? 'on' : ''}`}>
+            <span className="order-num">{i + 1}</span>
+            <label className="order-name">
+              <input type="checkbox" checked={s.on} onChange={(e) => save(slots.map((x) => (x.id === s.id ? { ...x, on: e.target.checked } : x)))} />
+              {PROVIDER_LABEL[s.id]}
+            </label>
+            <span className="muted small">{ready[s.id] ? '✓ đã có key' : 'chưa có key – sẽ bỏ qua'}</span>
+            <span className="spacer" />
+            <button className="icon-btn" onClick={() => move(i, -1)} disabled={i === 0} title="Lên">↑</button>
+            <button className="icon-btn" onClick={() => move(i, 1)} disabled={i === slots.length - 1} title="Xuống">↓</button>
+          </div>
+        ))}
+      </div>
+      <p className="muted small">Từ đã tra rồi được lưu lại, lần sau hiện ngay không tốn lượt.</p>
+    </section>
+  )
+}
+
+export function Settings({ onDone }: { onDone: () => void }) {
   return (
     <div className="settings">
       <h2>Cài đặt</h2>
+
+      <ProviderOrder />
 
       <ProviderBox
         title="Gemini API key"
@@ -134,13 +197,35 @@ export function Settings({ onDone }: { onDone: () => void }) {
         placeholder="Dán Gemini API key"
         keyName="geminiKey"
         modelName="geminiModel"
-        list={listModels}
-        pick={pickDefault}
+        list={geminiList}
+        pick={(ms) => pickDefaultGemini(ms.map((m) => m.id))}
         modelHelp='Bản "flash" giải thích tốt; bản "flash-lite" nhanh hơn, ít bị quá tải hơn.'
       />
 
       <ProviderBox
-        title="OpenAI API key (dự phòng / ưu tiên)"
+        title="OpenRouter API key (có model miễn phí)"
+        help={
+          <>
+            Lấy key tại <a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">openrouter.ai/keys</a>.
+            Model có đuôi <code>:free</code> dùng miễn phí, không cần nạp tiền (giới hạn số lượt/ngày).
+          </>
+        }
+        placeholder="Dán OpenRouter API key (bắt đầu bằng sk-or-…)"
+        keyName="openrouterKey"
+        modelName="openrouterModel"
+        list={routerList}
+        pick={(ms) => pickDefaultRouter(ms as RouterModel[])}
+        freeFilter
+        modelHelp={
+          <>
+            App tự chọn một model miễn phí hỗ trợ trả lời có cấu trúc. Nếu model hay báo "giới hạn lượt" hoặc giải thích chưa tốt, thử đổi
+            sang model miễn phí khác (ưu tiên dòng google/gemini, openai/gpt, deepseek, qwen, llama).
+          </>
+        }
+      />
+
+      <ProviderBox
+        title="OpenAI API key (trả phí)"
         help={
           <>
             Lấy key tại <a href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer">platform.openai.com/api-keys</a>{' '}
@@ -150,40 +235,16 @@ export function Settings({ onDone }: { onDone: () => void }) {
         placeholder="Dán OpenAI API key (bắt đầu bằng sk-…)"
         keyName="openaiKey"
         modelName="openaiModel"
-        list={listOpenAIModels}
-        pick={pickDefaultOpenAI}
-        modelHelp='Bản "mini" nhanh & rẻ, đủ tốt cho tra từ. Bản "nano" rẻ nhất nhưng giải thích sơ sài hơn.'
+        list={openaiList}
+        pick={(ms) => pickDefaultOpenAI(ms.map((m) => m.id))}
+        modelHelp='Bản "mini" nhanh & rẻ, đủ tốt cho tra từ.'
       />
-
-      <section className="card">
-        <h3>Thứ tự dùng AI</h3>
-        <div className="order-list">
-          {ORDERS.map((o) => (
-            <label key={o.id} className={`order-item ${order === o.id ? 'on' : ''}`}>
-              <input
-                type="radio"
-                name="order"
-                checked={order === o.id}
-                onChange={async () => {
-                  setOrder(o.id)
-                  await setSetting('providerOrder', o.id)
-                }}
-              />
-              <div>
-                <div>{o.label}</div>
-                {o.desc && <div className="muted small">{o.desc}</div>}
-              </div>
-            </label>
-          ))}
-        </div>
-        <p className="muted small">Nguồn nào chưa có key sẽ tự bỏ qua. Từ đã tra rồi được lưu lại, lần sau hiện ngay không tốn lượt.</p>
-      </section>
 
       <section className="card">
         <h3>Lưu ý riêng tư</h3>
         <p className="muted small">
-          Key chỉ lưu trong trình duyệt này. Khi tra từ, câu chứa từ đó được gửi tới Google/OpenAI.
-          Không dán thông tin bệnh nhân vào ô "Hỏi thêm". Sách, flashcard và ghi chú chỉ nằm trong trình duyệt này.
+          Key chỉ lưu trong trình duyệt này. Khi tra từ, câu chứa từ đó được gửi tới nguồn AI đang dùng (Google / OpenRouter / OpenAI).
+          Một số model miễn phí trên OpenRouter có thể dùng dữ liệu để cải thiện model — không dán thông tin bệnh nhân vào ô "Hỏi thêm".
         </p>
       </section>
 
