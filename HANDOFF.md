@@ -112,6 +112,7 @@ Thứ tự mặc định: Gemini → OpenRouter → OpenAI (setting `providerSlo
 7. **Đưa lên GitHub Pages** – *phải hỏi người dùng trước*: Pages miễn phí cần repo **public** (code không chứa key/sách nên an toàn). `gh repo create med-reader --public --source . --push` + GitHub Actions deploy `dist`. Link dự kiến `https://tony211102.github.io/med-reader/`. Sau deploy người dùng phải dán lại key & tải lại sách ở link mới (IndexedDB theo từng địa chỉ web) – hoặc làm mục 6 trước để chuyển dữ liệu.
 
 ## 10. Lịch sử commit
+(phiên 2) ce37550 Tra từ: hedge 4 s; ôn flashcard FSRS + xuất Anki
 ```
 dc3eb91 OpenRouter: gỡ khung ```json, tự thử model miễn phí khác khi bị nghẽn
 6815caf Thêm OpenRouter (model miễn phí) làm nguồn tra từ; sắp xếp thứ tự & bật/tắt từng nguồn AI
