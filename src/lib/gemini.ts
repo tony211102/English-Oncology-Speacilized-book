@@ -1,4 +1,5 @@
 import { db, getSetting, setSetting, type Explanation } from './db'
+import { hasOpenAI, openaiJson } from './openai'
 
 const API = 'https://generativelanguage.googleapis.com/v1beta'
 
@@ -105,21 +106,22 @@ async function callOnce(m: string, key: string, prompt: string, schema: object, 
  * Gọi Gemini và nhận JSON. Nếu model bận (503/500) thì thử lại 1 lần,
  * rồi chuyển sang model dự phòng. Hết lượt (429) thì chuyển model ngay.
  */
-async function generateJson<T>(prompt: string, schema: object, onStatus?: StatusFn): Promise<T> {
+async function geminiJson<T>(prompt: string, schema: object, onStatus?: StatusFn, quick = false): Promise<{ data: T; model: string }> {
   const { key, model } = await credentials()
-  let models = [model, ...(await fallbackModels(model, key))]
+  // quick = có OpenAI dự phòng → chỉ thử Gemini 1 lần, không chờ lâu
+  let models = quick ? [model] : [model, ...(await fallbackModels(model, key))]
   if (sticky && sticky.until > Date.now() && sticky.model !== model)
     models = [sticky.model, ...models.filter((m) => m !== sticky!.model)]
   let lastErr: GeminiError | null = null
 
   for (const [mi, m] of models.entries()) {
-    for (let attempt = 0; attempt < (mi === 0 ? 2 : 1); attempt++) {
+    for (let attempt = 0; attempt < (mi === 0 && !quick ? 2 : 1); attempt++) {
       if (mi > 0) onStatus?.(`Model trước đang quá tải, chuyển sang ${m}…`)
       else if (attempt > 0) onStatus?.('Gemini đang bận, đang thử lại…')
 
       let res: Response
       try {
-        res = await callOnce(m, key, prompt, schema, mi === 0 && attempt === 0 ? 15000 : 25000)
+        res = await callOnce(m, key, prompt, schema, quick ? 10000 : mi === 0 && attempt === 0 ? 15000 : 25000)
         // model không hỗ trợ thinkingLevel → gửi lại không kèm tuỳ chọn đó
         if (res.status === 400 && !noThinkingOpt.has(m)) {
           const msg = await res.clone().text()
@@ -150,7 +152,7 @@ async function generateJson<T>(prompt: string, schema: object, onStatus?: Status
           throw new GeminiError('Không đọc được câu trả lời của Gemini. Bấm Thử lại.')
         }
         sticky = m === model ? null : { model: m, until: Date.now() + 10 * 60_000 }
-        return parsed
+        return { data: parsed, model: m }
       }
 
       lastErr = new GeminiError(await errorText(res))
@@ -162,6 +164,40 @@ async function generateJson<T>(prompt: string, schema: object, onStatus?: Status
     }
   }
   throw lastErr ?? new GeminiError('Gemini không phản hồi.')
+}
+
+export type ProviderOrder = 'gemini-first' | 'openai-first' | 'gemini-only' | 'openai-only'
+
+/**
+ * Bộ điều phối: thử nguồn ưu tiên trước, lỗi/quá tải/chậm thì chuyển sang nguồn còn lại.
+ * Trả về kèm tên nguồn đã trả lời (để hiện trong sidebar).
+ */
+async function generateJson<T>(prompt: string, schema: object, onStatus?: StatusFn): Promise<{ data: T; source: string }> {
+  const order = ((await getSetting('providerOrder')) || 'gemini-first') as ProviderOrder
+  const gemOk = !!(await getSetting('geminiKey'))
+  const oaOk = await hasOpenAI()
+  let plan: ('gemini' | 'openai')[] =
+    order === 'openai-first' ? ['openai', 'gemini'] : order === 'gemini-only' ? ['gemini'] : order === 'openai-only' ? ['openai'] : ['gemini', 'openai']
+  plan = plan.filter((p) => (p === 'gemini' ? gemOk : oaOk))
+  if (!plan.length) throw new GeminiError('Chưa có API key nào. Vào ⚙︎ Cài đặt để dán key Gemini hoặc OpenAI.')
+
+  let lastErr: Error | null = null
+  for (const [i, p] of plan.entries()) {
+    const hasBackup = i < plan.length - 1
+    if (i > 0) onStatus?.(`${plan[i - 1] === 'gemini' ? 'Gemini' : 'OpenAI'} chưa trả lời được, chuyển sang ${p === 'gemini' ? 'Gemini' : 'OpenAI'}…`)
+    try {
+      if (p === 'gemini') {
+        const r = await geminiJson<T>(prompt, schema, onStatus, hasBackup)
+        return { data: r.data, source: `Gemini · ${r.model}` }
+      }
+      onStatus?.(i === 0 ? 'Đang hỏi OpenAI…' : `Đang hỏi OpenAI…`)
+      const r = await openaiJson<T>(prompt, schema)
+      return { data: r.data, source: `OpenAI · ${r.model}` }
+    } catch (e) {
+      lastErr = e as Error
+    }
+  }
+  throw lastErr ?? new GeminiError('Không nguồn AI nào trả lời được.')
 }
 
 const S = (description: string) => ({ type: 'STRING', description })
@@ -222,14 +258,15 @@ Yêu cầu:
 - Nếu là cụm từ/thuật ngữ nhiều chữ, giải thích cả cụm.
 - Không bịa số liệu.`
 
-  const result = await generateJson<Explanation>(prompt, explanationSchema, onStatus)
+  const { data, source } = await generateJson<Explanation>(prompt, explanationSchema, onStatus)
+  const result = { ...data, source }
   await db.lookups.put({ key: cacheKey, result, createdAt: Date.now() })
   return result
 }
 
 /** Hỏi tự do về đoạn đang đọc. */
 export async function askAboutPassage(question: string, passage: string, bookTitle: string, onStatus?: StatusFn): Promise<string> {
-  const r = await generateJson<{ answer: string }>(
+  const { data: r } = await generateJson<{ answer: string }>(
     `Bạn là trợ giảng y khoa cho bác sĩ nội trú ung thư người Việt đang đọc "${bookTitle}".
 Đoạn văn đang đọc:
 """${passage}"""

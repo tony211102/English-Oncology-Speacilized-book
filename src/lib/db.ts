@@ -29,6 +29,8 @@ export interface Explanation {
   sentenceVi: string
   sentenceEn: string
   notes?: string
+  /** nguồn đã trả lời, vd "Gemini · gemini-3.8-flash" */
+  source?: string
 }
 
 /** Bộ nhớ đệm: cùng từ + cùng câu thì không phải hỏi Gemini lần nữa. */

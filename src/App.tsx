@@ -20,7 +20,10 @@ const go = (path: string) => (location.hash = path)
 
 export default function App() {
   const [route, setRoute] = useState<Route>(() => parse(location.hash))
-  const hasKey = useLiveQuery(async () => !!(await db.settings.get('geminiKey'))?.value, [])
+  const hasKey = useLiveQuery(
+    async () => !!(await db.settings.get('geminiKey'))?.value || !!(await db.settings.get('openaiKey'))?.value,
+    [],
+  )
 
   useEffect(() => {
     const f = () => setRoute(parse(location.hash))
@@ -43,7 +46,7 @@ export default function App() {
       </nav>
       {hasKey === false && route.name !== 'settings' && (
         <div className="banner">
-          Chưa có Gemini API key nên chưa tra từ được. <a href="#/settings">Vào Cài đặt →</a>
+          Chưa có API key (Gemini hoặc OpenAI) nên chưa tra từ được. <a href="#/settings">Vào Cài đặt →</a>
         </div>
       )}
       <main>

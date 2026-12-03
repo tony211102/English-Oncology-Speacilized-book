@@ -120,7 +120,7 @@ export function LookupPanel({ picked, bookId, bookTitle, doc, onClose }: Props) 
             <span className="dot" />
             <span className="dot" />
             <span className="dot" />
-            <span>{status || 'Đang hỏi Gemini…'}</span>
+            <span>{status || 'Đang hỏi AI…'}</span>
           </div>
         )}
         {error && (
@@ -171,6 +171,7 @@ export function LookupPanel({ picked, bookId, bookTitle, doc, onClose }: Props) 
               <p className="en"><span className="flag">EN</span> {data.sentenceEn}</p>
             </section>
 
+            {data.source && <div className="source">Nguồn: {data.source}</div>}
             {data.notes && (
               <section className="notes">
                 <h4>Lưu ý</h4>

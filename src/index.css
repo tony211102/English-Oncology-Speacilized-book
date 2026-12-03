@@ -229,3 +229,10 @@ mark { background: var(--mark); padding: 0 2px; border-radius: 2px; }
 .abbr-label { font-size: 0.68rem; text-transform: uppercase; letter-spacing: .08em; color: #9a7a16; font-weight: 600; }
 .abbr-en { font-family: var(--serif); font-size: 1.1rem; display: flex; align-items: center; gap: 0.3rem; flex-wrap: wrap; }
 .abbr-vi { font-weight: 600; color: #6b520a; }
+
+.model-row { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.7rem; }
+.order-list { display: grid; gap: 0.4rem; margin: 0.5rem 0; }
+.order-item { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.55rem 0.7rem; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; background: #fff; }
+.order-item.on { border-color: var(--accent); background: var(--accent-2); }
+.order-item input { margin-top: 0.25rem; }
+.source { font-size: 0.72rem; color: var(--muted); margin-top: 0.4rem; text-align: right; }
