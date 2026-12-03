@@ -1,89 +1,119 @@
-# MedReader — Bàn giao cho phiên làm việc mới
+# MedReader — Bàn giao đầy đủ cho phiên làm việc mới
 
-> Cập nhật: 2026-12-03. Người dùng là bác sĩ nội trú Ung thư, **lần đầu làm web app** → giải thích bằng tiếng Việt, từng bước, không giả định kiến thức lập trình. Hỏi trước khi làm việc có ảnh hưởng ra ngoài (tạo repo GitHub, đưa lên mạng).
+> Cập nhật: 2026-12-03 (cuối phiên 1). Đọc toàn bộ file này trước khi làm gì.
+> Người dùng là **bác sĩ nội trú Ung thư, lần đầu làm web app** → trả lời **tiếng Việt**, giải thích từng bước như cho người mới, không giả định kiến thức lập trình. **Hỏi trước** khi làm việc có ảnh hưởng ra ngoài (tạo repo GitHub, đưa lên mạng, việc tốn tiền).
+
+---
+
+## 0. Cách bắt đầu phiên mới (dành cho Claude)
+1. Đọc file này. Chạy `cd ~/Projects/med-reader && git log --oneline` để xem lịch sử.
+2. Mở app để kiểm tra: dùng `preview_start` với cấu hình `med-reader` (file `.claude/launch.json` nằm ở thư mục làm việc OneDrive của người dùng: `/Users/tony/Library/CloudStorage/OneDrive-Personal/MY MAC/Nội trú Ung Thư/AI/ClaudeAI/.claude/launch.json`, chạy `npm --prefix /Users/tony/Projects/med-reader run dev -- --port 5173 --strictPort`). Nếu file đó mất, tạo lại đúng như trên.
+3. Dữ liệu của người dùng (sách, key, flashcard, ghi chú) nằm trong **IndexedDB của khung trình duyệt Claude** tại `http://localhost:5173` (DB tên `med-reader`). Đừng xoá. Khi test, tạo dữ liệu thử rồi **xoá ngay sau khi test**.
+4. Hỏi người dùng muốn làm gì tiếp (xem mục 9), hoặc làm theo thứ tự đề xuất.
+
+---
 
 ## 1. Mục tiêu sản phẩm
 Web app cá nhân để **đọc sách y khoa tiếng Anh (PDF có chữ)** ngay trên trình duyệt:
-- Bấm 1 từ / bôi đen cụm từ → sidebar giải thích **song ngữ Việt + Anh**: nghĩa ngắn, phiên âm IPA, nghĩa **theo ngữ cảnh câu** (chi tiết), dịch cả câu, phát âm 🔊.
-- Lưu từ vào **flashcard**, ôn lại theo **FSRS**.
+- Bấm 1 từ / bôi đen cụm từ → sidebar giải thích **song ngữ Việt + Anh**: nghĩa ngắn, IPA, nghĩa **theo ngữ cảnh câu**, dịch câu, phát âm 🔊; **từ viết tắt** hiện dạng đầy đủ EN + VI.
+- Lưu từ vào **flashcard**, ôn theo **FSRS**.
 - **Quiz tiếng Anh** cuối mỗi mục (hoặc mỗi 1–2 trang) kiểm tra hiểu + vận dụng.
-- **Thanh tiến độ 4 mức**: đã vận dụng / hiểu / chưa hiểu / cần đọc lại.
-- **Ghi chú theo chương/mục**, highlight nhiều màu.
-- Triển khai dạng **web tĩnh, có link là vào được** (GitHub Pages). AI dùng **Gemini** (key người dùng tự dán trong app).
+- **Tiến độ 4 mức**: đã vận dụng / hiểu / chưa hiểu / cần đọc lại.
+- **Highlight nhiều màu + ghi chú theo mục**.
+- Triển khai **web tĩnh, có link là vào được** (GitHub Pages).
 
 ## 2. Quyết định đã chốt (không hỏi lại)
 | Chủ đề | Quyết định |
 |---|---|
 | Loại PDF | PDF có chữ (không cần OCR) |
-| Triển khai | Web tĩnh trên GitHub Pages; tài khoản GitHub: `tony211102` (đã `gh auth login` trên máy, HTTPS) |
-| Lưu dữ liệu | IndexedDB trong trình duyệt (Dexie). Không có server. Sách không rời máy (bản quyền) |
-| AI | Gemini REST API gọi thẳng từ trình duyệt; key lưu trong IndexedDB, **không** nằm trong code |
-| Ngôn ngữ giải thích | Việt + Anh; nghĩa ngắn + giải thích chi tiết theo ngữ cảnh câu |
-| Tính năng đã chọn | Phát âm TTS, highlight nhiều màu, hỏi tự do về đoạn, gạch chân từ đã lưu flashcard, quiz có giải thích + số trang, flashcard có câu gốc + FSRS + xuất Anki, trang tổng quan (thẻ cần ôn, streak), ghi chú theo chương |
-| Từ viết tắt | Phải hiện dạng đầy đủ EN + thuật ngữ VI (vd PTC = Papillary Thyroid Cancer = ung thư tuyến giáp thể nhú) |
-| Highlight | Bôi đen → chọn màu sáng (vàng, xanh lá, xanh dương, hồng, cam), không che chữ |
+| Triển khai | Web tĩnh GitHub Pages. GitHub: `tony211102`, đã `gh auth login` (HTTPS) trên máy |
+| Lưu dữ liệu | IndexedDB trong trình duyệt (Dexie). Không server. Sách không rời máy (bản quyền) |
+| AI | Gọi API thẳng từ trình duyệt; key người dùng tự dán trong ⚙︎ Cài đặt, lưu IndexedDB, **không** nằm trong code. 3 nguồn: **Gemini, OpenRouter, OpenAI** – thứ tự & bật/tắt chỉnh được |
+| Giải thích | Việt + Anh; nghĩa ngắn + chi tiết theo ngữ cảnh câu |
+| Viết tắt | Hiện "Viết tắt của": PTC = Papillary Thyroid Cancer = ung thư tuyến giáp thể nhú |
+| Highlight | Bôi đen → thanh công cụ 5 màu sáng (vàng, xanh lá, xanh dương, hồng, cam) + 📝 Ghi chú + 🔍 Tra nghĩa |
+| Rê chuột | Chỉ tô vàng **đúng 1 từ** (không tô cả dòng) |
+| Tính năng sẽ làm | Flashcard FSRS + xuất Anki, quiz có giải thích + số trang, tiến độ 4 mức, trang tổng quan (thẻ cần ôn, streak), sao lưu/nhập |
 
-## 3. Vị trí & cách chạy
-- Code: `~/Projects/med-reader` (cố ý để **ngoài OneDrive**). Git local, nhánh `main`, **chưa có remote / chưa push**.
-- Sách mẫu: `samples/Abeloff's Clinical Oncology_1432-1476.pdf` (chương 68 – Cancer of the Endocrine System, 45 trang, 2 cột, **không có bookmark/outline**). `samples/` và `*.pdf` nằm trong `.gitignore` — **không bao giờ commit**.
-- Chạy thử: `npm run dev` trong thư mục dự án (cổng 5173). Trong app Claude desktop đã có cấu hình `.claude/launch.json` tên `med-reader` ở thư mục làm việc OneDrive (chạy `npm --prefix ~/Projects/med-reader run dev`).
-- Build: `npm run build` (tsc + vite). `vite.config.ts` đặt `base: './'` để chạy trên GitHub Pages.
-- Mẹo test khi dev: Vite phục vụ được `/samples/<file>.pdf`, có thể fetch rồi gán vào `<input type=file>` để tải sách vào app tự động.
-- Máy: macOS (Apple Silicon), Node v26, Homebrew, Git, GitHub CLI `gh` đã cài.
+## 3. Vị trí, chạy, build
+- Code: `~/Projects/med-reader` (cố ý **ngoài OneDrive** vì node_modules). Git local nhánh `main`, **chưa có remote, chưa push**. Commit message tiếng Việt + dòng `Co-Authored-By`.
+- Sách mẫu: `samples/Abeloff's Clinical Oncology_1432-1476.pdf` (chương 68 Cancer of the Endocrine System, 45 trang, 2 cột, **không có outline**). `samples/` và `*.pdf` trong `.gitignore` — **không bao giờ commit**.
+- `npm run dev` (cổng 5173) · `npm run build` (tsc + vite) · `vite.config.ts` có `base: './'` cho GitHub Pages.
+- Máy: macOS Apple Silicon, Node v26, Homebrew, Git, `gh` 2.106.
+- **Mẹo test**: Vite phục vụ được `/samples/<file>.pdf` → fetch rồi gán vào `<input type=file>` để nạp sách. Để bấm giả lập 1 từ: `span.scrollIntoView({block:'center'})` trước, rồi dispatch `mouseup` tại toạ độ của từ (nếu từ ngoài màn hình thì `caretPositionFromPoint` trả null). Dynamic `import('/src/lib/...')` trong trang dùng được sau khi reload (trước reload có thể lấy module cũ do HMR).
 
 ## 4. Công nghệ
-React 19 + TypeScript + Vite 8 · `pdfjs-dist` 6 (canvas + `TextLayer`) · Dexie 4 (+ `dexie-react-hooks`) · `ts-fsrs` 6 · Web Speech API (TTS) · CSS Custom Highlight API (tô từ khi rê chuột). Không dùng router (hash route tự viết trong `App.tsx`). Không có StrictMode (tránh mở PDF 2 lần).
+React 19 + TypeScript + Vite 8 · `pdfjs-dist` 6 (canvas + `TextLayer`) · Dexie 4 + `dexie-react-hooks` · `ts-fsrs` 6 (đã cài, chưa dùng) · Web Speech API (TTS) · CSS Custom Highlight API (`::highlight(hover-word)`). Hash routing tự viết trong `App.tsx`. **Không** StrictMode (tránh mở PDF 2 lần).
 
-## 5. Cấu trúc code
+## 5. Cấu trúc code (≈2.500 dòng)
 | File | Vai trò |
 |---|---|
-| `src/App.tsx` | Hash routing: `#/` thư viện, `#/read/:id`, `#/cards`, `#/settings`; banner khi chưa có key |
-| `src/lib/db.ts` | Dexie DB `med-reader`. Bảng: `books`, `lookups` (cache), `cards` (có sẵn trường `fsrs`), `settings`, `annotations` (v2). Hằng `HIGHLIGHT_COLORS` |
-| `src/lib/gemini.ts` | `listModels`, `explainTerm` (schema JSON, cache key `v2|term||sentence`), `askAboutPassage`. Retry + model dự phòng + "sticky model" 10 phút + `thinkingLevel: 'minimal'` (tự bỏ nếu model báo 400) + timeout 15/25s |
-| `src/lib/textContext.ts` | Ghép các span của text layer → chuỗi; tách câu (xử lý gạch đầu dòng •, e.g., et al.); `wordBoundsAt`, `pickWordAt`, `pickSelection`, `selectionRects` (toạ độ highlight theo tỉ lệ 0–1, gộp theo dòng) |
-| `src/lib/abbr.ts` | Tìm chỗ sách định nghĩa viết tắt dạng "… (PTC)" trên toàn PDF → gửi kèm Gemini |
-| `src/lib/pdf.ts` | Cấu hình worker pdf.js, `openPdf(blob)` |
-| `src/lib/tts.ts` | `speak(text, rate)` giọng en-US |
-| `src/components/Library.tsx` | Kéo-thả PDF, kiểm tra PDF có chữ, danh sách sách, đổi tên/xoá (xoá kèm cards + annotations) |
-| `src/components/Reader.tsx` | Trình đọc: cuộn liên tục, lazy render, zoom, nhớ trang, rê chuột tô 1 từ, bấm từ → tra, bôi đen → thanh màu (highlight / 📝 ghi chú / 🔍 tra nghĩa), nút 📝 Ghi chú |
-| `src/components/PageView.tsx` | 1 trang: canvas + lớp highlight (`mix-blend-mode: multiply`) + text layer + gạch chân từ đã lưu + ghim 📝 |
-| `src/components/LookupPanel.tsx` | Sidebar tra từ: khối "Viết tắt của", nghĩa VI/EN, ngữ cảnh, câu gốc + dịch, ô hỏi thêm, lưu/bỏ flashcard |
-| `src/components/NotesPanel.tsx` | Ghi chú nhóm theo mục; `loadSections` (outline PDF, nếu không có thì `detectHeadings` đoán tiêu đề theo font hiếm/đậm, bỏ header lặp, sắp theo trang → cột → độ cao qua `posKey`); lọc màu; xuất Markdown; ghi chú tự do |
-| `src/components/Settings.tsx` | Dán key, liệt kê model khả dụng, tự chọn model flash mới nhất ổn định |
+| `src/App.tsx` | Route: `#/` thư viện, `#/read/:id`, `#/cards`, `#/settings`; banner khi chưa có key nào |
+| `src/lib/db.ts` | Dexie DB `med-reader`. v1: `books`, `lookups` (cache tra từ), `cards` (có trường `fsrs`), `settings`. v2: `annotations` (highlight + ghi chú). Kiểu `Explanation` (có `isAbbreviation`, `abbrFullEn/Vi`, `source`), `HIGHLIGHT_COLORS`, `Rect` (toạ độ tỉ lệ 0–1) |
+| `src/lib/gemini.ts` | **Bộ điều phối AI** + Gemini. `generateJson` thử lần lượt nguồn theo `providerSlots`; `geminiJson` (retry, model dự phòng flash→flash-lite, sticky model 10 phút, `thinkingLevel:'minimal'` tự bỏ nếu 400, timeout 15/25s; chế độ `quick` 10s khi còn nguồn dự phòng). `explainTerm` (cache key `v2|term||sentence`, kèm passage + chỗ định nghĩa viết tắt), `askAboutPassage`. `getProviderSlots`, `PROVIDER_LABEL` |
+| `src/lib/openai.ts` | Nguồn **OpenAI-compatible**: `PROVIDERS.openai` & `PROVIDERS.openrouter`. `compatJson` (OpenRouter: model chọn + 2 model miễn phí dự phòng khi 429/5xx/timeout 12s), `compatOnce` (json_schema strict, tự bỏ schema/reasoning nếu 400, **luôn gỡ khung ```json**). `listOpenAIModels`, `listRouterModels` (kiểm tra key qua `/key`, đánh dấu free/structured), `pickDefaultRouter`, `rankRouter` |
+| `src/lib/textContext.ts` | Ghép span text layer → chuỗi; tách câu (xử lý •, e.g., et al.); `wordBoundsAt` (kiểm tra con trỏ thật sự nằm trên chữ), `pickWordAt`, `pickSelection`, `selectionRects` (gộp theo dòng) |
+| `src/lib/abbr.ts` | Tìm "… (PTC)" trên toàn PDF làm gợi ý định nghĩa viết tắt |
+| `src/lib/pdf.ts`, `src/lib/tts.ts` | Worker pdf.js + `openPdf`; `speak(text, rate)` |
+| `src/components/Library.tsx` | Kéo-thả PDF, cảnh báo PDF scan, danh sách sách + tiến độ, đổi tên, xoá (kèm cards + annotations) |
+| `src/components/Reader.tsx` | Cuộn liên tục, lazy render, zoom, nhớ trang, tên mục hiện tại; rê chuột tô 1 từ; bấm → tra; bôi đen → thanh màu; nút 📝 Ghi chú; `jumpTo` (cuộn + nhấp nháy highlight) |
+| `src/components/PageView.tsx` | Canvas + lớp highlight (`mix-blend-mode: multiply`) + text layer + gạch chân từ đã lưu + ghim 📝 |
+| `src/components/LookupPanel.tsx` | Sidebar tra từ: "Viết tắt của", nghĩa VI/EN, ngữ cảnh, câu gốc + dịch, "Nguồn: …", hỏi thêm, lưu/bỏ flashcard, trạng thái "đang chuyển nguồn…" |
+| `src/components/NotesPanel.tsx` | `loadSections` (outline PDF; không có thì `detectHeadings`: dòng chỉ 1 font hiếm, ≥ cỡ thân bài, bỏ header lặp, `posKey` = trang→cột→độ cao). Ghi chú nhóm theo mục, tự lưu khi gõ, đổi màu, lọc, ghi chú tự do, xuất Markdown |
+| `src/components/Settings.tsx` | `ProviderOrder` (thứ tự + bật/tắt nguồn) + 3 `ProviderBox` (Gemini / OpenRouter có lọc "chỉ model miễn phí" / OpenAI) |
 | `src/components/CardsList.tsx` | Danh sách flashcard (chưa có chế độ ôn) |
 
-## 6. Trạng thái
-**Đã xong & đã test trong trình duyệt:** thư viện, đọc PDF, tra từ (Gemini trả kết quả đúng, gồm từ viết tắt), tách câu, gạch chân từ đã lưu, rê chuột tô đúng 1 từ, highlight màu, bảng ghi chú nhóm theo ~90 mục tự nhận diện, retry/dự phòng model.
-
-**Chưa test kỹ:** xuất Markdown, ghi chú tự do, đổi màu trong bảng ghi chú, giao diện màn hình rộng (khung trình duyệt lúc test hẹp ~800px → sidebar hiện dạng bottom-sheet).
+## 6. Trạng thái kiểm thử (2026-12-03)
+**Đã test và chạy đúng trong trình duyệt:**
+- Nạp PDF, đọc, zoom, nhớ trang, tên mục hiện tại.
+- Rê chuột tô đúng 1 từ; bấm từ / bôi đen cụm từ; tách câu (cả gạch đầu dòng).
+- Tra từ qua **Gemini** (≈5–9 s lúc quá tải), **viết tắt** (PTC → đủ EN/VI), **OpenRouter** (tự chuyển từ gemma-4-31b bị nghẽn sang nemotron-3-ultra, ≈25 s – chậm).
+- Tự chuyển nguồn khi nguồn số 1 lỗi (OpenRouter lỗi → Gemini trả lời).
+- Lưu/bỏ flashcard, gạch chân từ đã lưu, trang Flashcard.
+- Highlight 5 màu, highlight + ghi chú, ghim 📝, nhóm theo mục, đổi màu, lọc, ghi chú tự do, xuất Markdown.
+- **OpenAI**: code xong, **chưa test thật** (người dùng chưa có key OpenAI – cần trả phí).
 
 **Hạn chế đã biết:**
-- `detectHeadings` còn lẫn vài dòng không phải tiêu đề (tên tác giả, tiêu đề bảng).
-- Text layer: khoảng trắng giữa span có thể khiến bấm vào lề không ra từ (đúng như mong muốn).
-- Bundle ~790 kB (cảnh báo chunk size) — chưa cần xử lý.
-- Dữ liệu chỉ nằm trong 1 trình duyệt → cần tính năng sao lưu/nhập.
+- `detectHeadings` đôi khi lẫn tên tác giả/tiêu đề bảng; ghi chú có thể rơi vào mục lân cận ở trang 2 cột.
+- Câu gốc có thể dính số trích dẫn đầu câu (vd "3 This is a nearly threefold…").
+- Khung trình duyệt Claude hẹp (~800px) nên sidebar hiện dạng bottom-sheet; giao diện màn hình rộng chưa kiểm kỹ.
+- Bundle ~800 kB (cảnh báo chunk size) – chưa cần xử lý.
+- Dữ liệu chỉ nằm trong 1 trình duyệt/1 địa chỉ web → cần sao lưu/nhập.
 
-## 7. Gemini: tình trạng & lưu ý
-- Key đang dùng **gói miễn phí**. Ngày 2026-12-03 đo được: các model `gemini-3.x-flash` và `flash-latest` liên tục **503 (quá tải)**; bản `flash-lite` thường còn chạy nhưng cũng lúc 503; `gemini-pro-latest` và có lúc `3.8-flash` trả **429 (hết quota)**; `gemini-2.5-flash` trả 404 (không mở cho người dùng mới).
-- Model mặc định đang lưu: `gemini-3.8-flash`. Danh sách model được lưu ở setting `geminiModels`.
-- `thinkingConfig.thinkingLevel: 'minimal'` được chấp nhận; `thinkingBudget: 0` bị 400 trên model 3.5-flash-lite.
-- Sau cải tiến: tra 1 từ mới ≈ 7 giây lúc quá tải (trước đó 30 giây+ hoặc lỗi).
-- **Khuyến nghị cho người dùng:** bật thanh toán (billing) cho key trên Google AI Studio để lên gói trả phí → ưu tiên cao hơn khi quá tải, giới hạn lượt lớn hơn, dữ liệu không dùng để huấn luyện. Chi phí tra từ rất nhỏ; xem bảng giá chính thức của Google, đặt giới hạn chi tiêu.
+## 7. Tình trạng các nguồn AI của người dùng
+| Nguồn | Trạng thái | Ghi chú |
+|---|---|---|
+| Gemini | Có key, **gói miễn phí** (người dùng có gói Gemini Plus nhưng gói đó **không** áp dụng cho API key). Model lưu: `gemini-3.8-flash` | Các bản flash hay 503 (quá tải); flash-lite thường còn chạy; có lúc 429. `thinkingLevel:'minimal'` OK; `thinkingBudget:0` → 400. `gemini-2.5-flash` → 404 |
+| OpenRouter | Có key, giới hạn credit $1 (chỉ dùng model `:free`). Model lưu: `google/gemma-4-31b-it:free` | Gemma :free chạy trên Google AI Studio → cũng hay bị nghẽn (429 upstream). `gemma-4-26b-a4b-it:free` nhanh (~1 s) lúc test; nemotron chậm (10–20 s); flint/toolcall không dùng được |
+| OpenAI | Chưa có key | ChatGPT Plus không áp dụng cho API; cần nạp tiền ở platform.openai.com |
 
-## 8. Việc tiếp theo (thứ tự đề xuất)
-1. **Hỏi người dùng** đã thử highlight/ghi chú/viết tắt chưa, có góp ý gì → sửa trước.
-2. **Tăng tốc tra từ hơn nữa** (ý tưởng chưa làm):
-   - "Tra trước": khi mở 1 trang, gọi 1 request giải thích các thuật ngữ/viết tắt chính của trang → lưu cache → bấm là có ngay.
-   - Streaming (`streamGenerateContent`) để hiện nghĩa ngắn trước.
-   - Nút trong Cài đặt chọn nhanh "flash-lite (nhanh)" / "flash (kỹ hơn)".
-3. **Giai đoạn 2 – Flashcard FSRS:** màn hình ôn (mặt trước: từ + câu gốc che từ; mặt sau: nghĩa), 4 nút Again/Hard/Good/Easy dùng `ts-fsrs`, đếm thẻ cần ôn hôm nay, xuất Anki (CSV/TSV).
-4. **Giai đoạn 3 – Quiz + tiến độ:** khi đọc hết 1 mục (dựa vào `sections`) hoặc mỗi 2 trang → Gemini tạo 3–5 câu hỏi tiếng Anh (nhớ/hiểu + 1 câu tình huống lâm sàng) **chỉ từ đoạn vừa đọc**, có giải thích + số trang; kết quả gợi ý mức tiến độ (đã vận dụng/hiểu/chưa hiểu/cần đọc lại), người dùng sửa tay được. Bảng mới `progress` theo (bookId, sectionKey).
-5. **Trang tổng quan:** tiến độ từng sách/mục, thẻ cần ôn hôm nay, streak ngày đọc.
-6. **Sao lưu / nhập** toàn bộ dữ liệu (JSON, có thể kèm PDF) để chuyển máy.
-7. **Đưa lên GitHub Pages** — *hỏi người dùng trước*: GitHub Pages miễn phí cần repo **public** (code không chứa key hay sách nên an toàn). Dùng `gh repo create med-reader --public --source . --push` + GitHub Actions deploy `dist`. Link dự kiến: `https://tony211102.github.io/med-reader/`. Sau khi deploy: người dùng phải dán lại key & tải lại sách trên link mới (IndexedDB theo từng địa chỉ web).
+Thứ tự mặc định: Gemini → OpenRouter → OpenAI (setting `providerSlots` chưa lưu = mặc định).
+**Đã khuyên người dùng:** bật billing cho Gemini key (nhanh & ổn định nhất), hoặc nạp một ít vào OpenRouter để tăng hạn mức model miễn phí; luôn đặt giới hạn chi tiêu. Không tự thao tác thanh toán.
 
-## 9. Quy ước làm việc với người dùng
-- Trả lời tiếng Việt, ngắn gọn, giải thích như cho người mới.
-- Mỗi lần chỉ làm 1 nhóm tính năng; chạy thử trong trình duyệt trước khi báo xong; commit sau mỗi bước (message tiếng Việt, kèm dòng Co-Authored-By).
-- Không tự nhập key/mật khẩu; không commit `samples/` hay PDF.
-- Khi test có dùng dữ liệu thật của người dùng (IndexedDB), xoá dữ liệu test sau khi xong.
+## 8. Quy ước làm việc
+- Tiếng Việt, ngắn gọn, thân thiện với người mới. Mỗi lần 1 nhóm tính năng → chạy thử trong trình duyệt → commit.
+- Không tự nhập key/mật khẩu, không yêu cầu người dùng gửi key qua chat. Không commit `samples/` hay PDF.
+- Không đoán tên model AI – lấy từ API liệt kê model.
+- Ưu tiên dùng biểu đồ/hình gốc khi liên quan nội dung y khoa (sở thích chung của người dùng).
+
+## 9. Việc tiếp theo (thứ tự đề xuất)
+1. **Hỏi góp ý** về các tính năng hiện có (highlight, ghi chú, viết tắt, nguồn AI) → sửa trước.
+2. **Tăng tốc tra từ** (vẫn là điểm yếu lớn nhất):
+   - "Tra trước": mở trang → 1 request giải thích các thuật ngữ/viết tắt chính của trang → cache → bấm là có ngay.
+   - Chạy song song (hedge): nếu nguồn 1 chưa trả lời sau ~4 s thì gọi thêm nguồn 2, lấy kết quả về trước.
+   - Cân nhắc đổi model OpenRouter mặc định sang `gemma-4-26b-a4b-it:free` nếu vẫn nhanh.
+3. **Giai đoạn 2 – Flashcard FSRS**: màn hình ôn (mặt trước: từ + câu gốc che từ; mặt sau: nghĩa + IPA + 🔊), 4 nút Again/Hard/Good/Easy bằng `ts-fsrs`, số thẻ cần ôn hôm nay, xuất Anki (TSV).
+4. **Giai đoạn 3 – Quiz + tiến độ**: khi đọc hết 1 mục (dùng `sections`) hoặc mỗi 2 trang → AI tạo 3–5 câu hỏi tiếng Anh (nhớ/hiểu + 1 tình huống lâm sàng) **chỉ từ đoạn vừa đọc**, có giải thích + số trang; kết quả gợi ý mức tiến độ, người dùng sửa tay được. Bảng mới `progress` (bookId, sectionKey, level, quizHistory).
+5. **Trang tổng quan**: tiến độ từng sách/mục, thẻ cần ôn hôm nay, streak.
+6. **Sao lưu / nhập** toàn bộ dữ liệu (JSON, tuỳ chọn kèm PDF).
+7. **Đưa lên GitHub Pages** – *phải hỏi người dùng trước*: Pages miễn phí cần repo **public** (code không chứa key/sách nên an toàn). `gh repo create med-reader --public --source . --push` + GitHub Actions deploy `dist`. Link dự kiến `https://tony211102.github.io/med-reader/`. Sau deploy người dùng phải dán lại key & tải lại sách ở link mới (IndexedDB theo từng địa chỉ web) – hoặc làm mục 6 trước để chuyển dữ liệu.
+
+## 10. Lịch sử commit
+```
+dc3eb91 OpenRouter: gỡ khung ```json, tự thử model miễn phí khác khi bị nghẽn
+6815caf Thêm OpenRouter (model miễn phí) làm nguồn tra từ; sắp xếp thứ tự & bật/tắt từng nguồn AI
+e2cb21f Thêm OpenAI làm nguồn tra từ dự phòng/ưu tiên, chọn thứ tự dùng AI, hiện nguồn trả lời
+3215b6f Tăng tốc tra từ (suy nghĩ tối thiểu, nhớ model đang chạy được), thêm file bàn giao
+edaf9e2 Highlight nhiều màu, bảng ghi chú theo mục, tô đúng 1 từ khi rê chuột, dịch từ viết tắt, tự đổi model khi Gemini quá tải
+026c034 Giai đoạn 1: thư viện PDF, đọc sách, tra từ theo ngữ cảnh bằng Gemini, lưu flashcard
+```
