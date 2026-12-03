@@ -169,7 +169,10 @@ export async function compatJson<T>(id: CompatId, prompt: string, schema: object
   if (id === 'openrouter') {
     try {
       const list: RouterModel[] = JSON.parse((await getSetting('openrouterModels')) || '[]')
-      const alts = rankRouter(list.filter((m) => m.free && m.id !== model && !/1\.7b|nano|toolcall|flint/i.test(m.id)))
+      const alts = rankRouter(
+        list.filter((m) => m.free && m.id !== model && !/^openrouter\/|1\.7b|nano|toolcall|flint|lyria/i.test(m.id)),
+      )
+      // Không dùng "openrouter/free": thử 12/2026 nó chuyển sang model flint (suy nghĩ ~36 s, JSON hỏng, sai chính tả thuật ngữ).
       candidates = [model, ...alts.slice(0, 2).map((m) => m.id)]
     } catch {
       /* bỏ qua */
@@ -246,7 +249,10 @@ async function compatOnce<T>(id: CompatId, key: string, model: string, prompt: s
     }
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw new TransientError(`${p.label} phản hồi quá chậm. Bấm Thử lại.`)
-    throw new CompatError(`Không kết nối được ${p.label}. Kiểm tra mạng Internet.`)
+    if (!navigator.onLine) throw new CompatError(`Không kết nối được ${p.label}. Kiểm tra mạng Internet.`)
+    // kết nối bị ngắt giữa chừng (thường do model miễn phí quá tải) → thử model khác
+    console.warn(`[${p.label}] ${model}:`, e)
+    throw new TransientError(`${p.label} bị ngắt kết nối giữa chừng. Bấm Thử lại.`)
   }
   if (!res.ok) {
     const text = await errorText(p, res)
