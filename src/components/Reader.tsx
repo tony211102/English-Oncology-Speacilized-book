@@ -6,8 +6,14 @@ import { pickSelection, pickWordAt, selectionRects, wordBoundsAt, type Picked } 
 import { PageView } from './PageView'
 import { LookupPanel } from './LookupPanel'
 import { NotesPanel, loadSections, type Section } from './NotesPanel'
+import { QuizPanel } from './QuizPanel'
+import { buildUnits, unitOf, type Unit } from '../lib/quiz'
 
-type Panel = { type: 'lookup'; picked: Picked & { page: number } } | { type: 'notes'; focusId?: number } | null
+type Panel =
+  | { type: 'lookup'; picked: Picked & { page: number } }
+  | { type: 'notes'; focusId?: number }
+  | { type: 'quiz'; startKey?: string }
+  | null
 
 interface PendingSelection {
   picked: Picked
@@ -45,6 +51,25 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
     return m
   }, [anns])
   const noteCount = anns?.length ?? 0
+
+  // ---------- chặng đọc & gợi ý làm quiz ----------
+  const units = useMemo(() => (doc ? buildUnits(sections, doc.numPages) : []), [sections, doc])
+  const progressKeys = useLiveQuery(
+    async () => new Set((await db.progress.where('bookId').equals(bookId).toArray()).map((p) => p.unitKey)),
+    [bookId],
+  )
+  const [justFinished, setJustFinished] = useState<Unit | null>(null)
+  const dismissed = useRef(new Set<string>())
+  const prevPage = useRef(0)
+  useEffect(() => {
+    const prev = prevPage.current
+    prevPage.current = page
+    if (!restored.current || !prev || page !== prev + 1) return // chỉ khi đọc tiếp sang trang kế
+    const u = unitOf(units, prev)
+    if (!u || page <= u.to) return
+    if (progressKeys?.has(u.key) || dismissed.current.has(u.key)) return
+    setJustFinished(u)
+  }, [page, units, progressKeys])
 
   // Mở PDF
   useEffect(() => {
@@ -248,6 +273,13 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
           <button className="icon-btn" onClick={() => zoom(scale + 0.15)} title="Phóng to">＋</button>
           <span className="sep" />
           <button
+            className={`btn small ${panel?.type === 'quiz' ? 'saved' : ''}`}
+            onClick={() => setPanel(panel?.type === 'quiz' ? null : { type: 'quiz' })}
+            title="Quiz kiểm tra & tiến độ từng chặng đọc"
+          >
+            🎯 Quiz
+          </button>
+          <button
             className={`btn small ${panel?.type === 'notes' ? 'saved' : ''}`}
             onClick={() => setPanel(panel?.type === 'notes' ? null : { type: 'notes' })}
             title="Ghi chú & highlight của sách này"
@@ -307,7 +339,44 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
             onClose={() => setPanel(null)}
           />
         )}
+        {panel?.type === 'quiz' && (
+          <QuizPanel
+            bookId={bookId}
+            bookTitle={book.title}
+            doc={doc}
+            units={units}
+            currentPage={page}
+            startKey={panel.startKey}
+            onGoTo={(p) => goTo(p)}
+            onClose={() => setPanel(null)}
+          />
+        )}
       </div>
+
+      {justFinished && panel?.type !== 'quiz' && !sel && (
+        <div className="finish-chip">
+          <span>✓ Vừa đọc xong <b>{justFinished.title}</b> <span className="muted">(tr. {justFinished.from}{justFinished.to > justFinished.from ? `–${justFinished.to}` : ''})</span></span>
+          <button
+            className="btn primary small"
+            onClick={() => {
+              setPanel({ type: 'quiz', startKey: justFinished.key })
+              setJustFinished(null)
+            }}
+          >
+            🎯 Làm quiz
+          </button>
+          <button
+            className="icon-btn"
+            title="Để sau"
+            onClick={() => {
+              dismissed.current.add(justFinished.key)
+              setJustFinished(null)
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {sel && (
         <div
@@ -330,7 +399,7 @@ export function Reader({ bookId, onBack }: { bookId: number; onBack: () => void 
         </div>
       )}
 
-      {!panel && !sel && <div className="hint">Bấm 1 từ để tra nghĩa · Bôi đen 1 đoạn để highlight / ghi chú</div>}
+      {!panel && !sel && !justFinished && <div className="hint">Bấm 1 từ để tra nghĩa · Bôi đen 1 đoạn để highlight / ghi chú</div>}
     </div>
   )
 }

@@ -80,6 +80,15 @@ let sticky: { model: string; until: number } | null = null
 /** Các model không nhận tuỳ chọn thinkingLevel → gửi không kèm. */
 const noThinkingOpt = new Set<string>()
 
+/**
+ * Đọc hết nội dung phản hồi TRONG thời gian chờ: máy chủ có thể trả tiêu đề ngay
+ * rồi giữ kết nối rất lâu mới gửi nội dung → timeout phải tính cả phần này.
+ */
+async function readFully(r: Response) {
+  const body = await r.text()
+  return new Response(body, { status: r.status, statusText: r.statusText, headers: r.headers })
+}
+
 async function callOnce(m: string, key: string, prompt: string, schema: object, timeoutMs: number) {
   const ac = new AbortController()
   const timer = setTimeout(() => ac.abort(), timeoutMs)
@@ -91,12 +100,13 @@ async function callOnce(m: string, key: string, prompt: string, schema: object, 
   // tắt bớt "suy nghĩ" của model → trả lời nhanh hơn rõ rệt (tra từ không cần suy luận dài)
   if (!noThinkingOpt.has(m)) generationConfig.thinkingConfig = { thinkingLevel: 'minimal' }
   try {
-    return await fetch(`${API}/models/${m}:generateContent`, {
+    const r = await fetch(`${API}/models/${m}:generateContent`, {
       method: 'POST',
       signal: ac.signal,
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }),
     })
+    return await readFully(r)
   } finally {
     clearTimeout(timer)
   }
@@ -106,7 +116,7 @@ async function callOnce(m: string, key: string, prompt: string, schema: object, 
  * Gọi Gemini và nhận JSON. Nếu model bận (503/500) thì thử lại 1 lần,
  * rồi chuyển sang model dự phòng. Hết lượt (429) thì chuyển model ngay.
  */
-async function geminiJson<T>(prompt: string, schema: object, onStatus?: StatusFn, quick = false): Promise<{ data: T; model: string }> {
+async function geminiJson<T>(prompt: string, schema: object, onStatus?: StatusFn, quick = false, timeScale = 1): Promise<{ data: T; model: string }> {
   const { key, model } = await credentials()
   // quick = có OpenAI dự phòng → chỉ thử Gemini 1 lần, không chờ lâu
   let models = quick ? [model] : [model, ...(await fallbackModels(model, key))]
@@ -121,7 +131,7 @@ async function geminiJson<T>(prompt: string, schema: object, onStatus?: StatusFn
 
       let res: Response
       try {
-        res = await callOnce(m, key, prompt, schema, quick ? 10000 : mi === 0 && attempt === 0 ? 15000 : 25000)
+        res = await callOnce(m, key, prompt, schema, timeScale * (quick ? 10000 : mi === 0 && attempt === 0 ? 15000 : 25000))
         // model không hỗ trợ thinkingLevel → gửi lại không kèm tuỳ chọn đó
         if (res.status === 400 && !noThinkingOpt.has(m)) {
           const msg = await res.clone().text()
@@ -198,17 +208,19 @@ async function isReady(id: ProviderId) {
  * Bộ điều phối: thử lần lượt các nguồn theo thứ tự trong Cài đặt;
  * nguồn nào lỗi/quá tải/chậm thì chuyển sang nguồn kế tiếp.
  */
-async function generateJson<T>(prompt: string, schema: object, onStatus?: StatusFn): Promise<{ data: T; source: string }> {
+/** slow = việc dài (vd tạo quiz): cho mỗi nguồn nhiều thời gian hơn và chờ lâu hơn mới gọi song song. */
+export async function generateJson<T>(prompt: string, schema: object, onStatus?: StatusFn, opts: { slow?: boolean } = {}): Promise<{ data: T; source: string }> {
+  const timeScale = opts.slow ? 8 : 1
   const plan: ProviderId[] = []
   for (const s of await getProviderSlots()) if (s.on && (await isReady(s.id))) plan.push(s.id)
   if (!plan.length) throw new GeminiError('Chưa có nguồn AI nào được cài. Vào ⚙︎ Cài đặt để dán key (Gemini, OpenRouter hoặc OpenAI).')
 
   const run = async (p: ProviderId, hasBackup: boolean) => {
     if (p === 'gemini') {
-      const r = await geminiJson<T>(prompt, schema, onStatus, hasBackup)
+      const r = await geminiJson<T>(prompt, schema, onStatus, hasBackup, timeScale)
       return { data: r.data, source: `Gemini · ${r.model}` }
     }
-    const r = await compatJson<T>(p, prompt, schema)
+    const r = await compatJson<T>(p, prompt, schema, timeScale)
     return { data: r.data, source: `${PROVIDERS[p].label} · ${r.model}` }
   }
 
@@ -228,7 +240,7 @@ async function generateJson<T>(prompt: string, schema: object, onStatus?: Status
       if (i === 0) onStatus?.(`Đang hỏi ${PROVIDER_LABEL[p]}…`)
       else onStatus?.(`${PROVIDER_LABEL[plan[i - 1]]} chậm/lỗi, hỏi thêm ${PROVIDER_LABEL[p]}…`)
       clearTimeout(timer)
-      if (started < plan.length) timer = setTimeout(startNext, HEDGE_MS)
+      if (started < plan.length) timer = setTimeout(startNext, HEDGE_MS * (opts.slow ? 6 : 1))
       run(p, i < plan.length - 1).then(
         (r) => {
           if (done) return

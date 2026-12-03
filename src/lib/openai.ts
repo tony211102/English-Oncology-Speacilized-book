@@ -160,7 +160,7 @@ class TransientError extends CompatError {}
  * Gọi 1 nguồn OpenAI-compatible. Với OpenRouter: nếu model đang chọn bị nghẽn
  * thì tự thử thêm tối đa 2 model miễn phí khác trước khi báo lỗi.
  */
-export async function compatJson<T>(id: CompatId, prompt: string, schema: object): Promise<{ data: T; model: string }> {
+export async function compatJson<T>(id: CompatId, prompt: string, schema: object, timeScale = 1): Promise<{ data: T; model: string }> {
   const p = PROVIDERS[id]
   const key = await getSetting(p.keyName)
   const model = await getSetting(p.modelName)
@@ -176,9 +176,9 @@ export async function compatJson<T>(id: CompatId, prompt: string, schema: object
     }
   }
   let lastErr: Error | null = null
-  for (const [i, m] of candidates.entries()) {
+  for (const m of candidates) {
     try {
-      return await compatOnce<T>(id, key, m, prompt, schema, i === 0 ? 12000 : 12000)
+      return await compatOnce<T>(id, key, m, prompt, schema, 12000 * timeScale)
     } catch (e) {
       lastErr = e as Error
       if (!(e instanceof TransientError)) throw e
@@ -209,7 +209,7 @@ async function compatOnce<T>(id: CompatId, key: string, model: string, prompt: s
       ? prompt
       : `${prompt}\n\nCHỈ trả về một đối tượng JSON hợp lệ (không giải thích thêm) theo JSON Schema sau:\n${JSON.stringify(jsonSchema)}`
     try {
-      return await fetch(`${p.base}/chat/completions`, {
+      const r = await fetch(`${p.base}/chat/completions`, {
         method: 'POST',
         signal: ac.signal,
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, ...(p.extraHeaders ?? {}) },
@@ -223,6 +223,8 @@ async function compatOnce<T>(id: CompatId, key: string, model: string, prompt: s
           ...(id === 'openrouter' ? { reasoning: { effort: 'low', exclude: true } } : {}),
         }),
       })
+      const body = await r.text() // đọc hết nội dung trong thời gian chờ
+      return new Response(body, { status: r.status, statusText: r.statusText, headers: r.headers })
     } finally {
       clearTimeout(timer)
     }

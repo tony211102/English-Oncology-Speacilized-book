@@ -7,7 +7,8 @@ import type { PDFDocumentProxy } from './pdf'
  */
 const pageTextCache = new WeakMap<PDFDocumentProxy, Promise<string[]>>()
 
-function allText(doc: PDFDocumentProxy) {
+/** Chữ của từng trang (phần tử 0 = trang 1), có lưu tạm. */
+export function allText(doc: PDFDocumentProxy) {
   let p = pageTextCache.get(doc)
   if (!p) {
     p = (async () => {

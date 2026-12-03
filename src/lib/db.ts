@@ -87,6 +87,45 @@ export interface Annotation {
   updatedAt: number
 }
 
+/** 4 mức tiến độ của một chặng đọc. */
+export type ProgressLevel = 'reread' | 'unclear' | 'understood' | 'applied'
+
+export interface QuizQuestion {
+  kind: string // recall | understanding | clinical
+  question: string
+  options: string[]
+  answer: number
+  explanationVi: string
+  explanationEn: string
+  evidence: string
+  page: number
+}
+
+export interface QuizAttempt {
+  at: number
+  questions: QuizQuestion[]
+  /** lựa chọn của người đọc cho từng câu (-1 = bỏ qua) */
+  picks: number[]
+  score: number
+  suggested: ProgressLevel
+  source?: string
+}
+
+/** Tiến độ một chặng đọc (một mục hoặc ~2 trang) của một cuốn sách. */
+export interface Progress {
+  key: string // `${bookId}|${unitKey}`
+  bookId: number
+  unitKey: string
+  title: string
+  from: number
+  to: number
+  level?: ProgressLevel
+  /** mức do quiz gợi ý hay người đọc tự chọn */
+  levelBy?: 'quiz' | 'manual'
+  quizHistory: QuizAttempt[]
+  updatedAt: number
+}
+
 export interface Setting {
   key: string
   value: string
@@ -98,6 +137,7 @@ export const db = new Dexie('med-reader') as Dexie & {
   cards: EntityTable<Flashcard, 'id'>
   settings: EntityTable<Setting, 'key'>
   annotations: EntityTable<Annotation, 'id'>
+  progress: EntityTable<Progress, 'key'>
 }
 
 db.version(1).stores({
@@ -109,6 +149,10 @@ db.version(1).stores({
 
 db.version(2).stores({
   annotations: '++id, bookId, page, createdAt',
+})
+
+db.version(3).stores({
+  progress: 'key, bookId, updatedAt',
 })
 
 export async function getSetting(key: string): Promise<string> {

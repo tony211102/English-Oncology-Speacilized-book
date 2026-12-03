@@ -49,7 +49,8 @@ React 19 + TypeScript + Vite 8 · `pdfjs-dist` 6 (canvas + `TextLayer`) · Dexie
 | File | Vai trò |
 |---|---|
 | `src/App.tsx` | Route: `#/` thư viện, `#/read/:id`, `#/cards`, `#/settings`; banner khi chưa có key nào |
-| `src/lib/db.ts` | Dexie DB `med-reader`. v1: `books`, `lookups` (cache tra từ), `cards` (có trường `fsrs`), `settings`. v2: `annotations` (highlight + ghi chú). Kiểu `Explanation` (có `isAbbreviation`, `abbrFullEn/Vi`, `source`), `HIGHLIGHT_COLORS`, `Rect` (toạ độ tỉ lệ 0–1) |
+| `src/lib/db.ts` | (v3: bảng `progress` key=`${bookId}|${unitKey}`, index bookId; kiểu `Progress`, `QuizAttempt`, `QuizQuestion`, `ProgressLevel`) |
+| ↳ | Dexie DB `med-reader`. v1: `books`, `lookups` (cache tra từ), `cards` (có trường `fsrs`), `settings`. v2: `annotations` (highlight + ghi chú). Kiểu `Explanation` (có `isAbbreviation`, `abbrFullEn/Vi`, `source`), `HIGHLIGHT_COLORS`, `Rect` (toạ độ tỉ lệ 0–1) |
 | `src/lib/gemini.ts` | **Bộ điều phối AI** + Gemini. `generateJson` chạy nguồn theo `providerSlots` kiểu **hedge**: nguồn 1 chạy trước, sau `HEDGE_MS`=4 s chưa xong (hoặc lỗi ngay) thì gọi thêm nguồn kế, lấy kết quả về trước; `geminiJson` (retry, model dự phòng flash→flash-lite, sticky model 10 phút, `thinkingLevel:'minimal'` tự bỏ nếu 400, timeout 15/25s; chế độ `quick` 10s khi còn nguồn dự phòng). `explainTerm` (cache key `v2|term||sentence`, kèm passage + chỗ định nghĩa viết tắt), `askAboutPassage`. `getProviderSlots`, `PROVIDER_LABEL` |
 | `src/lib/openai.ts` | Nguồn **OpenAI-compatible**: `PROVIDERS.openai` & `PROVIDERS.openrouter`. `compatJson` (OpenRouter: model chọn + 2 model miễn phí dự phòng khi 429/5xx/timeout 12s), `compatOnce` (json_schema strict, tự bỏ schema/reasoning nếu 400, **luôn gỡ khung ```json**). `listOpenAIModels`, `listRouterModels` (kiểm tra key qua `/key`, đánh dấu free/structured), `pickDefaultRouter`, `rankRouter` |
 | `src/lib/textContext.ts` | Ghép span text layer → chuỗi; tách câu (xử lý •, e.g., et al.); `wordBoundsAt` (kiểm tra con trỏ thật sự nằm trên chữ), `pickWordAt`, `pickSelection`, `selectionRects` (gộp theo dòng) |
@@ -63,6 +64,8 @@ React 19 + TypeScript + Vite 8 · `pdfjs-dist` 6 (canvas + `TextLayer`) · Dexie
 | `src/components/Settings.tsx` | `ProviderOrder` (thứ tự + bật/tắt nguồn) + 3 `ProviderBox` (Gemini / OpenRouter có lọc "chỉ model miễn phí" / OpenAI) |
 | `src/lib/srs.ts` | FSRS (`ts-fsrs` classic API `fsrs().next/repeat`, retention 0.9, fuzz): `dueCards`, `countDueToday`, `previewIntervals`, `gradeCard`, `cardsToAnkiTsv` (#separator:tab, #html:true, #tags column:3), `downloadText` |
 | `src/components/CardsList.tsx` | Danh sách flashcard + trạng thái/hạn từng thẻ, ô "thẻ cần ôn hôm nay", nút Ôn ngay, ⤓ Xuất Anki |
+| `src/lib/quiz.ts` | **Chặng đọc** `buildUnits` (~2 trang; mục lớn = tiêu đề VIẾT HOA hoặc outline level ≤1 luôn mở chặng mới; bỏ từ trang REFERENCES trở đi), `unitOf`, `setLevel`, 4 mức `LEVELS` (reread / unclear / understood / applied), `suggestLevel` (≥80% + đúng câu lâm sàng → Vận dụng; ≥60% Hiểu; ≥40% Chưa hiểu rõ; còn lại Đọc lại), `generateQuiz` (chữ các trang kèm nhãn [Page N], tối đa 16k ký tự → 4–5 câu MCQ tiếng Anh: recall + 1 understanding + 1 clinical, giải thích VI/EN, trích dẫn, số trang; gọi `generateJson(..., {slow:true})`) |
+| `src/components/QuizPanel.tsx` | Panel 🎯 Quiz: thanh tỉ lệ 4 mức, chặng đang đọc, danh sách chặng (đi tới, mức, điểm quiz gần nhất, Làm lại). `QuizRun`: chọn đáp án → hiện đúng/sai + giải thích + trích dẫn + "Xem trang"; làm xong → lưu lượt vào `quizHistory`, đặt mức gợi ý (`levelBy:'quiz'`), chỉnh tay bằng select (`'manual'`). Bộ câu hỏi giữ trong `sessionQuiz` (Map) suốt phiên |
 | `src/components/Review.tsx` | Route `#/review`: mặt trước = từ + câu gốc (tô vàng từ); mặt sau = IPA, viết tắt, nghĩa VI/EN, ngữ cảnh, câu dịch, tự đọc 🔊. 4 nút Quên/Khó/Nhớ/Dễ kèm khoảng cách lần ôn sau; phím Space/Enter lật (lật rồi = Nhớ), 1–4 chấm; thẻ hạn < 20 phút được đưa lại cuối hàng đợi trong buổi |
 
 ## 6. Trạng thái kiểm thử (2026-12-03)
@@ -75,6 +78,8 @@ React 19 + TypeScript + Vite 8 · `pdfjs-dist` 6 (canvas + `TextLayer`) · Dexie
 - Highlight 5 màu, highlight + ghi chú, ghim 📝, nhóm theo mục, đổi màu, lọc, ghi chú tự do, xuất Markdown.
 - (Phiên 2) Hedge: giả lập Gemini chậm 6 s → OpenRouter được gọi lúc 4 s, kết quả 4,5 s; Gemini lỗi 403 → gọi OpenRouter ngay.
 - (Phiên 2) Ôn FSRS: lật thẻ, chấm 4 mức, thẻ Quên quay lại cuối hàng, lưu `fsrs` đúng; file Anki TSV đúng định dạng (chưa thử nhập vào Anki thật).
+- (Phiên 3) Quiz: chia chặng sách mẫu ra 19 chặng hợp lý; lời nhắc "Vừa đọc xong … Làm quiz" hiện khi cuộn sang trang kế sau chặng chưa đánh giá, không hiện với chặng đã có mức; giao diện quiz, chấm điểm, gợi ý mức, chỉnh tay, không lưu trùng – test bằng **câu trả lời AI giả lập**. **Chưa tạo được quiz bằng AI thật**: lúc test Gemini 429 (hết lượt ngày), gemma-4 31b/26b 429, nemotron-3-ultra > 96 s → hết giờ.
+- (Phiên 3) Sửa lỗi cũ: timeout trước đây bị huỷ ngay khi có header → OpenRouter giữ kết nối có thể treo mãi. Giờ `callOnce`/`compatOnce` đọc hết body trong thời gian chờ.
 - **OpenAI**: code xong, **chưa test thật** (người dùng chưa có key OpenAI – cần trả phí).
 
 **Hạn chế đã biết:**
@@ -106,12 +111,13 @@ Thứ tự mặc định: Gemini → OpenRouter → OpenAI (setting `providerSlo
    - "Tra trước" (chưa làm – tốn lượt gọi AI mỗi trang, nên làm dạng tuỳ chọn bật/tắt trong Cài đặt): mở trang → 1 request giải thích thuật ngữ/viết tắt chính → cache.
    - Cân nhắc đổi model OpenRouter mặc định sang `gemma-4-26b-a4b-it:free` nếu vẫn nhanh.
 3. **Giai đoạn 2 – Flashcard FSRS** – ✅ xong (phiên 2). Nhờ người dùng thử nhập file Anki thật.
-4. **Giai đoạn 3 – Quiz + tiến độ**: khi đọc hết 1 mục (dùng `sections`) hoặc mỗi 2 trang → AI tạo 3–5 câu hỏi tiếng Anh (nhớ/hiểu + 1 tình huống lâm sàng) **chỉ từ đoạn vừa đọc**, có giải thích + số trang; kết quả gợi ý mức tiến độ, người dùng sửa tay được. Bảng mới `progress` (bookId, sectionKey, level, quizHistory).
+4. **Giai đoạn 3 – Quiz + tiến độ** – ✅ code xong (phiên 3), cần thử với AI thật khi nguồn hết nghẽn. Việc nhỏ còn lại: cân nhắc thêm `openrouter/free` (router tự chọn model rảnh) làm dự phòng; tạo quiz trước ở nền khi hiện lời nhắc. Đặc tả gốc: khi đọc hết 1 mục (dùng `sections`) hoặc mỗi 2 trang → AI tạo 3–5 câu hỏi tiếng Anh (nhớ/hiểu + 1 tình huống lâm sàng) **chỉ từ đoạn vừa đọc**, có giải thích + số trang; kết quả gợi ý mức tiến độ, người dùng sửa tay được. Bảng mới `progress` (bookId, sectionKey, level, quizHistory).
 5. **Trang tổng quan**: tiến độ từng sách/mục, thẻ cần ôn hôm nay, streak.
 6. **Sao lưu / nhập** toàn bộ dữ liệu (JSON, tuỳ chọn kèm PDF).
 7. **Đưa lên GitHub Pages** – *phải hỏi người dùng trước*: Pages miễn phí cần repo **public** (code không chứa key/sách nên an toàn). `gh repo create med-reader --public --source . --push` + GitHub Actions deploy `dist`. Link dự kiến `https://tony211102.github.io/med-reader/`. Sau deploy người dùng phải dán lại key & tải lại sách ở link mới (IndexedDB theo từng địa chỉ web) – hoặc làm mục 6 trước để chuyển dữ liệu.
 
 ## 10. Lịch sử commit
+(phiên 3) xem `git log` – Quiz + tiến độ, sửa timeout đọc body
 (phiên 2) ce37550 Tra từ: hedge 4 s; ôn flashcard FSRS + xuất Anki
 ```
 dc3eb91 OpenRouter: gỡ khung ```json, tự thử model miễn phí khác khi bị nghẽn
