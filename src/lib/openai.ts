@@ -108,14 +108,18 @@ export async function listRouterModels(key: string): Promise<RouterModel[]> {
 }
 
 /** Mặc định: model MIỄN PHÍ, hỗ trợ trả JSON, ưu tiên các dòng model lớn quen thuộc. */
+function rankRouter(models: RouterModel[]) {
+  const order = [/google\/gemini/, /openai\/gpt/, /google\/gemma-4-31b/, /google\/gemma-4/, /deepseek/, /qwen/, /meta-llama\/llama/, /nvidia\/nemotron-3-ultra/, /google\/gemma/, /mistral/, /nvidia/]
+  const rank = (m: RouterModel) => {
+    const i = order.findIndex((r) => r.test(m.id))
+    return (i < 0 ? order.length : i) + (m.structured ? 0 : 0.5)
+  }
+  return [...models].sort((a, b) => rank(a) - rank(b))
+}
+
 export function pickDefaultRouter(models: RouterModel[]) {
   const free = models.filter((m) => m.free && m.structured && m.id !== 'openrouter/auto')
-  const rank = (id: string) => {
-    const order = [/google\/gemini/, /openai\/gpt/, /google\/gemma-4-31b/, /deepseek/, /qwen/, /meta-llama\/llama/, /google\/gemma/, /mistral/, /nvidia/]
-    const i = order.findIndex((r) => r.test(id))
-    return i < 0 ? order.length : i
-  }
-  return [...free].sort((a, b) => rank(a.id) - rank(b.id))[0]?.id ?? models.find((m) => m.free)?.id ?? ''
+  return rankRouter(free)[0]?.id ?? models.find((m) => m.free)?.id ?? ''
 }
 
 // ---------------- gọi model ----------------
@@ -149,11 +153,42 @@ export async function hasProvider(id: CompatId) {
   return !!(await getSetting(p.keyName)) && !!(await getSetting(p.modelName))
 }
 
+/** Lỗi tạm thời (nghẽn, quá tải, quá chậm) → nên thử model khác */
+class TransientError extends CompatError {}
+
+/**
+ * Gọi 1 nguồn OpenAI-compatible. Với OpenRouter: nếu model đang chọn bị nghẽn
+ * thì tự thử thêm tối đa 2 model miễn phí khác trước khi báo lỗi.
+ */
 export async function compatJson<T>(id: CompatId, prompt: string, schema: object): Promise<{ data: T; model: string }> {
   const p = PROVIDERS[id]
   const key = await getSetting(p.keyName)
   const model = await getSetting(p.modelName)
   if (!key || !model) throw new CompatError(`Chưa cài ${p.label} API key trong ⚙︎ Cài đặt.`)
+  let candidates = [model]
+  if (id === 'openrouter') {
+    try {
+      const list: RouterModel[] = JSON.parse((await getSetting('openrouterModels')) || '[]')
+      const alts = rankRouter(list.filter((m) => m.free && m.id !== model && !/1\.7b|nano|toolcall|flint/i.test(m.id)))
+      candidates = [model, ...alts.slice(0, 2).map((m) => m.id)]
+    } catch {
+      /* bỏ qua */
+    }
+  }
+  let lastErr: Error | null = null
+  for (const [i, m] of candidates.entries()) {
+    try {
+      return await compatOnce<T>(id, key, m, prompt, schema, i === 0 ? 12000 : 12000)
+    } catch (e) {
+      lastErr = e as Error
+      if (!(e instanceof TransientError)) throw e
+    }
+  }
+  throw lastErr ?? new CompatError(`${p.label} không trả lời được.`)
+}
+
+async function compatOnce<T>(id: CompatId, key: string, model: string, prompt: string, schema: object, timeoutMs: number): Promise<{ data: T; model: string }> {
+  const p = PROVIDERS[id]
 
   let structured = !noSchemaOpt.has(model)
   if (id === 'openrouter' && structured) {
@@ -169,7 +204,7 @@ export async function compatJson<T>(id: CompatId, prompt: string, schema: object
 
   const send = async (useSchema: boolean, useReasoning: boolean) => {
     const ac = new AbortController()
-    const timer = setTimeout(() => ac.abort(), 30000)
+    const timer = setTimeout(() => ac.abort(), timeoutMs)
     const content = useSchema
       ? prompt
       : `${prompt}\n\nCHỈ trả về một đối tượng JSON hợp lệ (không giải thích thêm) theo JSON Schema sau:\n${JSON.stringify(jsonSchema)}`
@@ -208,17 +243,22 @@ export async function compatJson<T>(id: CompatId, prompt: string, schema: object
       }
     }
   } catch (e) {
-    if ((e as Error).name === 'AbortError') throw new CompatError(`${p.label} phản hồi quá chậm. Bấm Thử lại.`)
+    if ((e as Error).name === 'AbortError') throw new TransientError(`${p.label} phản hồi quá chậm. Bấm Thử lại.`)
     throw new CompatError(`Không kết nối được ${p.label}. Kiểm tra mạng Internet.`)
   }
-  if (!res.ok) throw new CompatError(await errorText(p, res))
+  if (!res.ok) {
+    const text = await errorText(p, res)
+    if (res.status === 429 || res.status >= 500 || (res.status === 402 && id === 'openrouter')) throw new TransientError(text)
+    throw new CompatError(text)
+  }
   const j = await res.json()
   if (j?.error) throw new CompatError(`${p.label} báo lỗi: ${j.error.message ?? 'không rõ'}`)
   const msg = j?.choices?.[0]?.message
   if (msg?.refusal) throw new CompatError(`${p.label} từ chối trả lời câu này.`)
   try {
     const text: string = msg?.content ?? ''
-    return { data: (structured ? JSON.parse(text) : extractJson(text)) as T, model: j?.model ?? model }
+    // một số model vẫn bọc JSON trong ```json … ``` dù đã yêu cầu JSON thuần → luôn gỡ khung
+    return { data: extractJson(text) as T, model: j?.model ?? model }
   } catch {
     throw new CompatError(`Không đọc được câu trả lời của ${p.label}. Bấm Thử lại hoặc đổi model.`)
   }
