@@ -71,58 +71,94 @@ export type StatusFn = (msg: string) => void
  * Gọi Gemini và nhận JSON. Nếu model bận (503/500) thì tự thử lại,
  * sau đó chuyển sang model "flash" dự phòng. Hết lượt (429) thì chuyển model ngay.
  */
+/**
+ * Model vừa trả lời thành công gần đây (khi model chính quá tải).
+ * Trong 10 phút sẽ thử model này TRƯỚC, khỏi phải chờ model chính báo lỗi lại.
+ */
+let sticky: { model: string; until: number } | null = null
+/** Các model không nhận tuỳ chọn thinkingLevel → gửi không kèm. */
+const noThinkingOpt = new Set<string>()
+
+async function callOnce(m: string, key: string, prompt: string, schema: object, timeoutMs: number) {
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), timeoutMs)
+  const generationConfig: Record<string, unknown> = {
+    temperature: 0.2,
+    responseMimeType: 'application/json',
+    responseSchema: schema,
+  }
+  // tắt bớt "suy nghĩ" của model → trả lời nhanh hơn rõ rệt (tra từ không cần suy luận dài)
+  if (!noThinkingOpt.has(m)) generationConfig.thinkingConfig = { thinkingLevel: 'minimal' }
+  try {
+    return await fetch(`${API}/models/${m}:generateContent`, {
+      method: 'POST',
+      signal: ac.signal,
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }),
+    })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * Gọi Gemini và nhận JSON. Nếu model bận (503/500) thì thử lại 1 lần,
+ * rồi chuyển sang model dự phòng. Hết lượt (429) thì chuyển model ngay.
+ */
 async function generateJson<T>(prompt: string, schema: object, onStatus?: StatusFn): Promise<T> {
   const { key, model } = await credentials()
-  const models = [model, ...(await fallbackModels(model, key))]
+  let models = [model, ...(await fallbackModels(model, key))]
+  if (sticky && sticky.until > Date.now() && sticky.model !== model)
+    models = [sticky.model, ...models.filter((m) => m !== sticky!.model)]
   let lastErr: GeminiError | null = null
 
   for (const [mi, m] of models.entries()) {
-    // model chính được thử 2 lần, model dự phòng 1 lần
     for (let attempt = 0; attempt < (mi === 0 ? 2 : 1); attempt++) {
-      if (mi > 0) onStatus?.(`Model chính đang quá tải, chuyển sang ${m}…`)
+      if (mi > 0) onStatus?.(`Model trước đang quá tải, chuyển sang ${m}…`)
       else if (attempt > 0) onStatus?.('Gemini đang bận, đang thử lại…')
 
       let res: Response
-      const ac = new AbortController()
-      const timer = setTimeout(() => ac.abort(), 25000)
       try {
-        res = await fetch(`${API}/models/${m}:generateContent`, {
-          method: 'POST',
-          signal: ac.signal,
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.2, responseMimeType: 'application/json', responseSchema: schema },
-          }),
-        })
+        res = await callOnce(m, key, prompt, schema, mi === 0 && attempt === 0 ? 15000 : 25000)
+        // model không hỗ trợ thinkingLevel → gửi lại không kèm tuỳ chọn đó
+        if (res.status === 400 && !noThinkingOpt.has(m)) {
+          const msg = await res.clone().text()
+          if (/thinking|invalid argument/i.test(msg)) {
+            noThinkingOpt.add(m)
+            res = await callOnce(m, key, prompt, schema, 25000)
+          }
+        }
       } catch (e) {
-        clearTimeout(timer)
         if ((e as Error).name === 'AbortError') {
           lastErr = new GeminiError('Gemini phản hồi quá chậm. Bấm Thử lại.')
           continue
         }
         throw new GeminiError('Không kết nối được Gemini. Kiểm tra mạng Internet.')
       }
-      clearTimeout(timer)
 
       if (res.ok) {
         const data = await res.json()
         const text: string | undefined = data?.candidates?.[0]?.content?.parts
-          ?.map((p: { text?: string }) => p.text ?? '')
+          ?.filter((p: { thought?: boolean }) => !p.thought)
+          .map((p: { text?: string }) => p.text ?? '')
           .join('')
         if (!text) throw new GeminiError('Gemini không trả về nội dung. Bấm Thử lại.')
+        let parsed: T
         try {
-          return JSON.parse(text) as T
+          parsed = JSON.parse(text) as T
         } catch {
           throw new GeminiError('Không đọc được câu trả lời của Gemini. Bấm Thử lại.')
         }
+        sticky = m === model ? null : { model: m, until: Date.now() + 10 * 60_000 }
+        return parsed
       }
 
       lastErr = new GeminiError(await errorText(res))
+      if (sticky?.model === m) sticky = null
       const transient = [500, 502, 503, 504].includes(res.status)
       if (res.status === 429 || res.status === 404) break // đổi model luôn
       if (!transient) throw lastErr
-      await sleep(1200 * (attempt + 1))
+      if (mi === 0 && attempt === 0) await sleep(800)
     }
   }
   throw lastErr ?? new GeminiError('Gemini không phản hồi.')
