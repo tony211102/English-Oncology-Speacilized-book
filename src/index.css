@@ -117,7 +117,6 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent-2); 
 .page-num { position: absolute; bottom: -1.15rem; left: 50%; transform: translateX(-50%); font-size: 0.72rem; color: var(--muted); }
 .textLayer ::selection { background: rgba(31, 95, 91, 0.28); }
 .textLayer span { cursor: text; }
-::highlight(hover-word) { background-color: rgba(253, 214, 77, 0.55); }
 .textLayer .saved-term { border-bottom: 2px dotted var(--accent); }
 .hint {
   position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%);
@@ -377,3 +376,4 @@ mark { background: var(--mark); padding: 0 2px; border-radius: 2px; }
 .gl-page.cur { outline: 2px solid var(--accent); }
 .gl-list { display: grid; gap: 0.4rem; }
 .gl-item { border-bottom: 1px solid var(--line); padding-bottom: 0.35rem; font-size: 0.9rem; }
+.hover-word-box { position: fixed; display: none; pointer-events: none; z-index: 5; background: rgba(253, 214, 77, 0.45); border-radius: 3px; mix-blend-mode: multiply; }

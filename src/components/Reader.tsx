@@ -30,7 +30,6 @@ interface PendingSelection {
 }
 
 const EMPTY: Annotation[] = []
-const hasHighlightApi = typeof CSS !== 'undefined' && 'highlights' in CSS
 
 export function Reader({ bookId, startPage, onBack }: { bookId: number; startPage?: number; onBack: () => void }) {
   const book = useLiveQuery(() => db.books.get(bookId), [bookId])
@@ -149,6 +148,7 @@ export function Reader({ bookId, startPage, onBack }: { bookId: number; startPag
   // Theo dõi trang hiện tại
   const onScroll = useCallback(() => {
     setSel(null)
+    clearHover()
     const el = scroller.current
     if (!el) return
     const mid = el.getBoundingClientRect().top + el.clientHeight * 0.35
@@ -200,11 +200,13 @@ export function Reader({ bookId, startPage, onBack }: { bookId: number; startPag
   }
 
   // ---------- rê chuột: tô vàng đúng 1 từ ----------
+  // Vẽ 1 khung vàng nằm đè lên từ (không dùng CSS Highlight API: Chrome để lại vệt cũ trên lớp chữ PDF)
+  const hoverBox = useRef<HTMLDivElement>(null)
   function clearHover() {
-    if (hasHighlightApi) CSS.highlights.delete('hover-word')
+    cancelAnimationFrame(hoverRaf.current)
+    if (hoverBox.current) hoverBox.current.style.display = 'none'
   }
   function onMouseMove(e: React.MouseEvent) {
-    if (!hasHighlightApi) return
     if (e.buttons) return clearHover()
     const { clientX: x, clientY: y } = e
     const target = e.target as HTMLElement
@@ -216,7 +218,10 @@ export function Reader({ bookId, startPage, onBack }: { bookId: number; startPag
       const r = document.createRange()
       r.setStart(wb.node, wb.a)
       r.setEnd(wb.node, wb.b)
-      CSS.highlights.set('hover-word', new Highlight(r))
+      const b = r.getBoundingClientRect()
+      const box = hoverBox.current
+      if (!box || !b.width) return clearHover()
+      Object.assign(box.style, { display: 'block', left: `${b.left - 1}px`, top: `${b.top}px`, width: `${b.width + 2}px`, height: `${b.height}px` })
     })
   }
 
@@ -361,6 +366,7 @@ export function Reader({ bookId, startPage, onBack }: { bookId: number; startPag
           onMouseLeave={clearHover}
           onMouseDown={() => setSel(null)}
         >
+          <div ref={hoverBox} className="hover-word-box" />
           {doc && scale > 0 ? (
             Array.from({ length: doc.numPages }, (_, i) => (
               <PageView
