@@ -123,10 +123,13 @@ const fillOf = (c?: string) => HIGHLIGHT_COLORS.find((h) => h.id === c)?.fill ??
 
 function NoteItem({ a, focus, onJump }: { a: Annotation; focus: boolean; onJump: () => void }) {
   const [text, setText] = useState(a.note)
+  // highlight: ô nhận xét chỉ hiện khi đã có nhận xét hoặc người đọc bấm "＋ Nhận xét"
+  const [open, setOpen] = useState(!a.quote || !!a.note.trim() || focus)
   const ref = useRef<HTMLTextAreaElement>(null)
   useEffect(() => setText(a.note), [a.note])
   useEffect(() => {
     if (focus) {
+      setOpen(true)
       ref.current?.focus()
       ref.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
     }
@@ -145,19 +148,20 @@ function NoteItem({ a, focus, onJump }: { a: Annotation; focus: boolean; onJump:
           {a.quote}
         </blockquote>
       ) : (
-        <div className="note-free-label" onClick={onJump}>Ghi chú tự do</div>
+        <div className="note-free-label" onClick={onJump}>Ghi chú · trang {a.page}</div>
       )}
-      <textarea
+      {open && <textarea
         ref={ref}
         className="note-text"
         value={text}
         onChange={(e) => setText(e.target.value)}
         onBlur={() => text !== a.note && db.annotations.update(a.id!, { note: text, updatedAt: Date.now() })}
-        placeholder={a.quote ? 'Thêm ghi chú cho đoạn này…' : 'Viết ghi chú…'}
-        rows={Math.min(8, Math.max(2, text.split('\n').length + 1))}
-      />
+        placeholder={a.quote ? 'Nhận xét ngắn cho đoạn này…' : 'Suy nghĩ của bạn về mục/chương này…'}
+        rows={Math.min(12, Math.max(a.quote ? 2 : 3, text.split('\n').length + 1))}
+      />}
       <div className="note-meta">
         <button className="link-btn" onClick={onJump}>trang {a.page}</button>
+        {a.quote && !open && <button className="link-btn" onClick={() => setOpen(true)}>＋ Nhận xét</button>}
         {a.quote && (
           <span className="mini-colors">
             {HIGHLIGHT_COLORS.map((c) => (
@@ -175,7 +179,7 @@ function NoteItem({ a, focus, onJump }: { a: Annotation; focus: boolean; onJump:
         <button
           className="link-btn danger"
           onClick={() => {
-            if (!a.note.trim() || confirm('Xoá ghi chú/highlight này?')) db.annotations.delete(a.id!)
+            if (!a.note.trim() || confirm(a.quote ? 'Xoá highlight này (kèm nhận xét)?' : 'Xoá ghi chú này?')) db.annotations.delete(a.id!)
           }}
         >
           Xoá
@@ -191,12 +195,18 @@ interface Props {
   sections: Section[]
   currentPage: number
   focusId?: number
+  /** 'highlights' = các đoạn đã tô; 'notes' = ghi chú suy nghĩ theo mục/chương */
+  mode: 'highlights' | 'notes'
   onJump: (a: Annotation) => void
   onClose: () => void
 }
 
-export function NotesPanel({ bookId, bookTitle, sections, currentPage, focusId, onJump, onClose }: Props) {
-  const anns = useLiveQuery(() => db.annotations.where('bookId').equals(bookId).toArray(), [bookId])
+export function NotesPanel({ bookId, bookTitle, sections, currentPage, focusId, mode, onJump, onClose }: Props) {
+  const isHl = mode === 'highlights'
+  const anns = useLiveQuery(
+    async () => (await db.annotations.where('bookId').equals(bookId).toArray()).filter((a) => (isHl ? !!a.quote : !a.quote)),
+    [bookId, isHl],
+  )
   const [filter, setFilter] = useState<HighlightColor | 'notes' | 'all'>('all')
   const [newId, setNewId] = useState<number>()
 
@@ -217,6 +227,8 @@ export function NotesPanel({ bookId, bookTitle, sections, currentPage, focusId, 
     return g
   }, [anns, filter, sections])
 
+  const curSection = sectionOf(sections, currentPage, 0, 1)?.title
+
   async function addFree() {
     const now = Date.now()
     const id = await db.annotations.add({ bookId, page: currentPage, note: '', createdAt: now, updatedAt: now })
@@ -225,7 +237,7 @@ export function NotesPanel({ bookId, bookTitle, sections, currentPage, focusId, 
   }
 
   function exportMd() {
-    const lines = [`# Ghi chú – ${bookTitle}`, '', `_Xuất ngày ${new Date().toLocaleDateString('vi-VN')}_`, '']
+    const lines = [`# ${isHl ? 'Highlight' : 'Ghi chú'} – ${bookTitle}`, '', `_Xuất ngày ${new Date().toLocaleDateString('vi-VN')}_`, '']
     for (const g of groups) {
       lines.push(`## ${g.title}`, '')
       for (const a of g.items) {
@@ -238,7 +250,7 @@ export function NotesPanel({ bookId, bookTitle, sections, currentPage, focusId, 
     const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/markdown' }))
     const link = document.createElement('a')
     link.href = url
-    link.download = `Ghi chu - ${bookTitle}.md`
+    link.download = `${isHl ? 'Highlight' : 'Ghi chu'} - ${bookTitle}.md`
     link.click()
     URL.revokeObjectURL(url)
   }
@@ -250,7 +262,7 @@ export function NotesPanel({ bookId, bookTitle, sections, currentPage, focusId, 
     <aside className="side-panel notes-panel">
       <header className="panel-head">
         <div>
-          <div className="panel-title">Ghi chú & highlight</div>
+          <div className="panel-title">{isHl ? '🖍 Đoạn đã highlight' : '📝 Ghi chú của tôi'}</div>
           <div className="muted small">{total} mục · {sections.length ? `${sections.length} mục lục` : 'PDF không có mục lục'}</div>
         </div>
         <div className="lookup-actions">
@@ -260,10 +272,14 @@ export function NotesPanel({ bookId, bookTitle, sections, currentPage, focusId, 
       </header>
 
       <div className="notes-tools">
-        <button className="btn primary small" onClick={addFree}>＋ Ghi chú tại trang {currentPage}</button>
-        <div className="filters">
+        {!isHl && (
+          <button className="btn primary small" onClick={addFree} title={`Ghi chú gắn với trang ${currentPage}`}>
+            ＋ Ghi chú cho mục: {curSection ? (curSection.length > 34 ? curSection.slice(0, 34) + '…' : curSection) : `trang ${currentPage}`}
+          </button>
+        )}
+        {isHl && <div className="filters">
           <button className={`chip ${filter === 'all' ? 'on' : ''}`} onClick={() => setFilter('all')}>Tất cả</button>
-          <button className={`chip ${filter === 'notes' ? 'on' : ''}`} onClick={() => setFilter('notes')}>📝 Có ghi chú</button>
+          <button className={`chip ${filter === 'notes' ? 'on' : ''}`} onClick={() => setFilter('notes')}>💬 Có nhận xét</button>
           {HIGHLIGHT_COLORS.map((c) =>
             count(c.id) ? (
               <button
@@ -276,18 +292,29 @@ export function NotesPanel({ bookId, bookTitle, sections, currentPage, focusId, 
               </button>
             ) : null,
           )}
-        </div>
+        </div>}
       </div>
 
       <div className="panel-body">
         {total === 0 && (
           <div className="empty">
-            <p><strong>Chưa có ghi chú.</strong></p>
-            <p className="muted small">
-              • <b>Bôi đen</b> một đoạn trong sách → chọn màu để highlight, hoặc bấm 📝 để highlight kèm ghi chú.<br />
-              • Bấm <b>＋ Ghi chú tại trang</b> để viết ghi chú tự do.<br />
-              • Ghi chú được nhóm theo mục của chương và tự lưu khi bạn gõ.
-            </p>
+            {isHl ? (
+              <>
+                <p><strong>Chưa có đoạn nào được highlight.</strong></p>
+                <p className="muted small">
+                  • <b>Bôi đen</b> một đoạn trong sách → chọn màu để tô.<br />
+                  • Các đoạn đã tô được gom ở đây theo mục của chương; bấm vào đoạn để quay lại chỗ đó trong sách.
+                </p>
+              </>
+            ) : (
+              <>
+                <p><strong>Chưa có ghi chú.</strong></p>
+                <p className="muted small">
+                  • Bấm <b>＋ Ghi chú cho mục</b> để viết suy nghĩ của bạn về mục/chương đang đọc.<br />
+                  • Ghi chú được nhóm theo mục của chương và tự lưu khi bạn gõ.
+                </p>
+              </>
+            )}
           </div>
         )}
         {groups.map((g) => (

@@ -8,13 +8,13 @@ import { LookupPanel } from './LookupPanel'
 import { NotesPanel, loadSections, type Section } from './NotesPanel'
 import { QuizPanel } from './QuizPanel'
 import { GlossaryPanel } from './GlossaryPanel'
-import { autoPrefetch } from '../lib/glossary'
+import { autoPrefetch, syncFromDisk } from '../lib/glossary'
 import { autoFill, buildUnits, unitOf, type Unit } from '../lib/quiz'
 import { logActivity } from '../lib/activity'
 
 type Panel =
   | { type: 'lookup'; picked: Picked & { page: number } }
-  | { type: 'notes'; focusId?: number }
+  | { type: 'notes'; mode: 'highlights' | 'notes'; focusId?: number }
   | { type: 'quiz'; startKey?: string }
   | { type: 'gloss' }
   | null
@@ -55,7 +55,8 @@ export function Reader({ bookId, startPage, onBack }: { bookId: number; startPag
     for (const a of anns ?? []) if (a.rects?.length) m.set(a.page, [...(m.get(a.page) ?? []), a])
     return m
   }, [anns])
-  const noteCount = anns?.length ?? 0
+  const hlCount = anns?.filter((a) => a.quote).length ?? 0
+  const noteCount = (anns?.length ?? 0) - hlCount
 
   // ---------- chặng đọc & gợi ý làm quiz ----------
   const units = useMemo(() => (doc ? buildUnits(sections, doc.numPages) : []), [sections, doc])
@@ -80,7 +81,12 @@ export function Reader({ bookId, startPage, onBack }: { bookId: number; startPag
   useEffect(() => {
     if (!doc || !units.length || !book) return
     const last = units[units.length - 1].to // bỏ phần tài liệu tham khảo
-    const t = setTimeout(() => void autoPrefetch(doc, bookId, book.title, pageRef.current, last, setGlossStatus), 3000)
+    const t = setTimeout(async () => {
+      // nạp trước từ điển Claude soạn theo lịch (nếu có) để tự tra nền bỏ qua các trang đó
+      const n = await syncFromDisk(bookId, book.fileName)
+      if (n) setGlossStatus(`Đã nạp ${n} từ Claude soạn sẵn`)
+      void autoPrefetch(doc, bookId, book.title, pageRef.current, last, setGlossStatus)
+    }, 3000)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc, units.length, Math.floor(page / 4)])
@@ -261,7 +267,7 @@ export function Reader({ bookId, startPage, onBack }: { bookId: number; startPag
     })
     window.getSelection()?.removeAllRanges()
     setSel(null)
-    if (withNote) setPanel({ type: 'notes', focusId: id as number })
+    if (withNote) setPanel({ type: 'notes', mode: 'highlights', focusId: id as number })
   }
 
   function lookupSelection() {
@@ -328,9 +334,16 @@ export function Reader({ bookId, startPage, onBack }: { bookId: number; startPag
             🎯 Quiz{bgStatus ? ' ⏳' : ''}
           </button>
           <button
-            className={`btn small ${panel?.type === 'notes' ? 'saved' : ''}`}
-            onClick={() => setPanel(panel?.type === 'notes' ? null : { type: 'notes' })}
-            title="Ghi chú & highlight của sách này"
+            className={`btn small ${panel?.type === 'notes' && panel.mode === 'highlights' ? 'saved' : ''}`}
+            onClick={() => setPanel(panel?.type === 'notes' && panel.mode === 'highlights' ? null : { type: 'notes', mode: 'highlights' })}
+            title="Các đoạn bạn đã highlight trong sách này"
+          >
+            🖍 Highlight{hlCount ? ` (${hlCount})` : ''}
+          </button>
+          <button
+            className={`btn small ${panel?.type === 'notes' && panel.mode === 'notes' ? 'saved' : ''}`}
+            onClick={() => setPanel(panel?.type === 'notes' && panel.mode === 'notes' ? null : { type: 'notes', mode: 'notes' })}
+            title="Ghi chú suy nghĩ của bạn theo từng mục/chương"
           >
             📝 Ghi chú{noteCount ? ` (${noteCount})` : ''}
           </button>
@@ -383,6 +396,8 @@ export function Reader({ bookId, startPage, onBack }: { bookId: number; startPag
             sections={sections}
             currentPage={page}
             focusId={panel.focusId}
+            mode={panel.mode}
+            key={panel.mode}
             onJump={jumpTo}
             onClose={() => setPanel(null)}
           />
@@ -455,7 +470,7 @@ export function Reader({ bookId, startPage, onBack }: { bookId: number; startPag
             />
           ))}
           <span className="sep light" />
-          <button className="tb-btn" onClick={() => addHighlight('yellow', true)} title="Highlight + viết ghi chú">📝 Ghi chú</button>
+          <button className="tb-btn" onClick={() => addHighlight('yellow', true)} title="Highlight + viết nhận xét ngắn cho đoạn này">💬 Nhận xét</button>
           <button className="tb-btn" onClick={lookupSelection} title="Giải thích cụm từ/câu này">🔍 Tra nghĩa</button>
         </div>
       )}

@@ -182,3 +182,24 @@ export async function importGlossary(bookId: number, json: string) {
   for (const p of pages) await markDone(bookId, p) // trang đã có từ điển → tự tra nền bỏ qua
   return n
 }
+
+/**
+ * Chỉ khi chạy trên máy (npm run dev): tự nạp từ điển do lịch hằng ngày của Claude soạn,
+ * file `samples/glossaries/auto/<tên file PDF>.json`. Chỉ nạp khi file mới hơn lần nạp trước.
+ * Bản trên GitHub Pages không đọc được file trong máy → dùng nút ⤒ nhập file ở thư mục Tải về.
+ */
+export async function syncFromDisk(bookId: number, fileName: string) {
+  if (!import.meta.env.DEV) return 0
+  try {
+    const r = await fetch(`/samples/glossaries/auto/${encodeURIComponent(fileName)}.json`, { cache: 'no-store' })
+    if (!r.ok || !(r.headers.get('content-type') ?? '').includes('json')) return 0
+    const text = await r.text()
+    const updatedAt = Number(JSON.parse(text).updatedAt) || 0
+    if (updatedAt <= Number((await getSetting(`glossSynced|${bookId}`)) || 0)) return 0
+    const n = await importGlossary(bookId, text)
+    await setSetting(`glossSynced|${bookId}`, String(updatedAt))
+    return n
+  } catch {
+    return 0
+  }
+}
