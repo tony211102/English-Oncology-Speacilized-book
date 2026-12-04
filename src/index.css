@@ -368,3 +368,12 @@ mark { background: var(--mark); padding: 0 2px; border-radius: 2px; }
 .backup-row { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; margin: 0.5rem 0; }
 .backup-row label { display: flex; gap: 0.35rem; align-items: center; font-size: 0.9rem; }
 .missing-pdf { color: var(--danger); font-size: 0.8rem; }
+.prefetch-note { font-size: 0.8rem; background: var(--accent-2); color: var(--accent); border-radius: 8px; padding: 0.35rem 0.6rem; margin-bottom: 0.6rem; display: flex; flex-wrap: wrap; gap: 0.3rem 0.6rem; align-items: center; }
+.prefetch-note.warn { background: #fff4d6; color: #8a5a00; }
+.gl-h { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin: 0.9rem 0 0.4rem; font-size: 0.9rem; }
+.gl-pages { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.gl-page { min-width: 2rem; padding: 0.2rem 0.4rem; border: 1px solid var(--line); background: var(--paper); border-radius: 6px; font: inherit; font-size: 0.8rem; cursor: pointer; color: var(--muted); }
+.gl-page.done { background: var(--accent-2); color: var(--accent); border-color: #b9d3c8; font-weight: 600; }
+.gl-page.cur { outline: 2px solid var(--accent); }
+.gl-list { display: grid; gap: 0.4rem; }
+.gl-item { border-bottom: 1px solid var(--line); padding-bottom: 0.35rem; font-size: 0.9rem; }

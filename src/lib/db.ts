@@ -148,6 +148,18 @@ export interface Activity {
   quiz: number
 }
 
+/** Một từ đã được tra sẵn (tự động, nhập JSON, hoặc từ lần tra trước) – bấm vào là hiện ngay. */
+export interface GlossaryEntry {
+  key: string // `${bookId}|${page}|${termLower}`
+  bookId: number
+  page: number
+  term: string
+  termLower: string
+  sentence: string
+  explanation: Explanation
+  createdAt: number
+}
+
 export interface Setting {
   key: string
   value: string
@@ -162,6 +174,7 @@ export const db = new Dexie('med-reader') as Dexie & {
   progress: EntityTable<Progress, 'key'>
   questions: EntityTable<BankQuestion, 'id'>
   activity: EntityTable<Activity, 'day'>
+  glossary: EntityTable<GlossaryEntry, 'key'>
 }
 
 db.version(1).stores({
@@ -185,6 +198,10 @@ db.version(4).stores({
 
 db.version(5).stores({
   activity: 'day',
+})
+
+db.version(6).stores({
+  glossary: 'key, bookId, [bookId+page], [bookId+termLower]',
 })
 
 export async function getSetting(key: string): Promise<string> {

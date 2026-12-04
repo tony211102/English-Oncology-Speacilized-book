@@ -7,6 +7,8 @@ import { PageView } from './PageView'
 import { LookupPanel } from './LookupPanel'
 import { NotesPanel, loadSections, type Section } from './NotesPanel'
 import { QuizPanel } from './QuizPanel'
+import { GlossaryPanel } from './GlossaryPanel'
+import { autoPrefetch } from '../lib/glossary'
 import { autoFill, buildUnits, unitOf, type Unit } from '../lib/quiz'
 import { logActivity } from '../lib/activity'
 
@@ -14,6 +16,7 @@ type Panel =
   | { type: 'lookup'; picked: Picked & { page: number } }
   | { type: 'notes'; focusId?: number }
   | { type: 'quiz'; startKey?: string }
+  | { type: 'gloss' }
   | null
 
 interface PendingSelection {
@@ -69,6 +72,18 @@ export function Reader({ bookId, startPage, onBack }: { bookId: number; startPag
   )
   const [justFinished, setJustFinished] = useState<Unit | null>(null)
   const [bgStatus, setBgStatus] = useState('')
+  const [glossStatus, setGlossStatus] = useState('')
+  const pageRef = useRef(page)
+  pageRef.current = page
+
+  // Tự tra sẵn từ khó ở vài trang sắp đọc (mỗi ngày tối đa N trang) – chạy nền 3 s sau khi mở sách
+  useEffect(() => {
+    if (!doc || !units.length || !book) return
+    const last = units[units.length - 1].to // bỏ phần tài liệu tham khảo
+    const t = setTimeout(() => void autoPrefetch(doc, bookId, book.title, pageRef.current, last, setGlossStatus), 3000)
+    return () => clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc, units.length, Math.floor(page / 4)])
 
   // Tự soạn dần câu hỏi (vài câu/ngày) cho các đoạn đã đọc – chạy nền, 1 request nhỏ mỗi lần
   const maxRead = Math.max(page, book?.lastPage ?? 0)
@@ -299,6 +314,13 @@ export function Reader({ bookId, startPage, onBack }: { bookId: number; startPag
           <button className="icon-btn" onClick={() => zoom(scale + 0.15)} title="Phóng to">＋</button>
           <span className="sep" />
           <button
+            className={`btn small ${panel?.type === 'gloss' ? 'saved' : ''}`}
+            onClick={() => setPanel(panel?.type === 'gloss' ? null : { type: 'gloss' })}
+            title="Từ khó đã tra sẵn – bấm vào từ là hiện nghĩa ngay"
+          >
+            ⚡ Tra sẵn{glossStatus ? ' ⏳' : ''}
+          </button>
+          <button
             className={`btn small ${panel?.type === 'quiz' ? 'saved' : ''}`}
             onClick={() => setPanel(panel?.type === 'quiz' ? null : { type: 'quiz' })}
             title="Quiz kiểm tra & tiến độ từng chặng đọc"
@@ -362,6 +384,18 @@ export function Reader({ bookId, startPage, onBack }: { bookId: number; startPag
             currentPage={page}
             focusId={panel.focusId}
             onJump={jumpTo}
+            onClose={() => setPanel(null)}
+          />
+        )}
+        {panel?.type === 'gloss' && (
+          <GlossaryPanel
+            bookId={bookId}
+            bookTitle={book.title}
+            doc={doc}
+            currentPage={page}
+            numPages={total}
+            bgStatus={glossStatus}
+            onGoTo={(p) => goTo(p)}
             onClose={() => setPanel(null)}
           />
         )}

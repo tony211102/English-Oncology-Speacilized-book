@@ -6,6 +6,7 @@ import { speak } from '../lib/tts'
 import type { Picked } from '../lib/textContext'
 import type { PDFDocumentProxy } from '../lib/pdf'
 import { findDefinition, looksLikeAbbreviation } from '../lib/abbr'
+import { addEntry, findPrefetched } from '../lib/glossary'
 
 interface Props {
   picked: Picked & { page: number }
@@ -35,6 +36,9 @@ export function LookupPanel({ picked, bookId, bookTitle, doc, onClose }: Props) 
   const [answer, setAnswer] = useState('')
   const [asking, setAsking] = useState(false)
   const [status, setStatus] = useState('')
+  /** nghĩa đang hiện lấy từ từ điển tra sẵn (null = tra trực tiếp) */
+  const [pre, setPre] = useState<{ page: number; sameSentence: boolean } | null>(null)
+  const [live, setLive] = useState(false) // người đọc bấm "Tra theo đúng câu này"
 
   const termLower = picked.term.toLowerCase()
   const saved = useLiveQuery(() => db.cards.where('termLower').equals(termLower).first(), [termLower])
@@ -45,7 +49,18 @@ export function LookupPanel({ picked, bookId, bookTitle, doc, onClose }: Props) 
     setError('')
     setAnswer('')
     setStatus('')
+    setPre(null)
     ;(async () => {
+      if (!live) {
+        const hit = await findPrefetched(bookId, picked.term, picked.sentence, picked.page)
+        if (hit) {
+          if (alive) {
+            setData(hit.entry.explanation)
+            setPre({ page: hit.entry.page, sameSentence: hit.sameSentence })
+          }
+          return
+        }
+      }
       const definitionHint =
         doc && looksLikeAbbreviation(picked.term) ? await findDefinition(doc, picked.term).catch(() => undefined) : undefined
       const r = await explainTerm(
@@ -56,11 +71,12 @@ export function LookupPanel({ picked, bookId, bookTitle, doc, onClose }: Props) 
         (s) => alive && setStatus(s),
       )
       if (alive) setData(r)
+      void addEntry(bookId, picked.page, picked.term, picked.sentence, r) // lần sau bấm lại (kể cả trang khác) hiện ngay
     })().catch((e: Error) => alive && setError(e.message))
     return () => {
       alive = false
     }
-  }, [picked.term, picked.sentence, picked.passage, bookTitle, doc, retry])
+  }, [picked.term, picked.sentence, picked.passage, picked.page, bookId, bookTitle, doc, retry, live])
 
   async function save() {
     if (!data || saved) return
@@ -132,6 +148,13 @@ export function LookupPanel({ picked, bookId, bookTitle, doc, onClose }: Props) 
 
         {data && (
           <>
+            {pre && (
+              <div className={`prefetch-note ${pre.sameSentence ? '' : 'warn'}`}>
+                ⚡ Nghĩa tra sẵn{pre.page !== picked.page ? ` (từ trang ${pre.page})` : ''}
+                {!pre.sameSentence && ' – tra cho một câu khác, nghĩa trong câu này có thể hơi khác'}
+                <button className="link-btn" onClick={() => setLive(true)}>Tra lại theo đúng câu này</button>
+              </div>
+            )}
             {data.isAbbreviation && data.abbrFullEn && (
               <section className="abbr">
                 <div className="abbr-label">Viết tắt của</div>
@@ -154,7 +177,7 @@ export function LookupPanel({ picked, bookId, bookTitle, doc, onClose }: Props) 
             </section>
 
             <section>
-              <h4>Trong ngữ cảnh câu này</h4>
+              <h4>{pre && !pre.sameSentence ? 'Trong ngữ cảnh (câu đã tra sẵn)' : 'Trong ngữ cảnh câu này'}</h4>
               <p>{data.contextVi}</p>
               <p className="en">{data.contextEn}</p>
             </section>
@@ -167,8 +190,14 @@ export function LookupPanel({ picked, bookId, bookTitle, doc, onClose }: Props) 
               <blockquote>
                 <HighlightSentence sentence={picked.sentence} term={picked.term} />
               </blockquote>
-              <p><span className="flag">VI</span> {data.sentenceVi}</p>
-              <p className="en"><span className="flag">EN</span> {data.sentenceEn}</p>
+              {pre && !pre.sameSentence ? (
+                <p className="muted small">Bản dịch câu chỉ có khi tra theo đúng câu – bấm "Tra lại theo đúng câu này" ở trên.</p>
+              ) : (
+                <>
+                  <p><span className="flag">VI</span> {data.sentenceVi}</p>
+                  <p className="en"><span className="flag">EN</span> {data.sentenceEn}</p>
+                </>
+              )}
             </section>
 
             {data.source && <div className="source">Nguồn: {data.source}</div>}

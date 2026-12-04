@@ -269,7 +269,7 @@ const HEDGE_MS = 4000
 
 const S = (description: string) => ({ type: 'STRING', description })
 
-const explanationSchema = {
+export const explanationSchema = {
   type: 'OBJECT',
   properties: {
     term: S('Từ/cụm từ đúng như trong câu'),
