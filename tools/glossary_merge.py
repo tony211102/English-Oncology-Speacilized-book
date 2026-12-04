@@ -5,7 +5,7 @@ Dùng:  python3 -I tools/glossary_merge.py <pdf> <tu_moi.json> [--pages 6,7,8]
 - tu_moi.json: {"terms": [ {page, term, sentence, meaningVi, ...}, ... ]}
 - Kiểm tra "sentence" có đúng nguyên văn trong trang đó (so chữ thường, bỏ dấu câu); sai thì bỏ.
 - Bỏ mục trùng (cùng trang + cùng từ).
-- Ghi file tổng samples/glossaries/auto/<tên PDF>.json (+ updatedAt) và chép ra ~/Downloads.
+- Ghi file tổng samples/glossaries/auto/<tên PDF>.json (+ updatedAt) và chép ra ~/Downloads/medreader-tu-dien-<tên PDF>.json.
 - --pages: các trang đã làm xong hôm nay → cập nhật state.json (nextPage).
 """
 import json, os, re, shutil, subprocess, sys, time
@@ -43,7 +43,8 @@ def main():
     total['terms'].sort(key=lambda t: (t['page'], t['term'].lower()))
     total['updatedAt'] = int(time.time() * 1000)
     json.dump(total, open(total_path, 'w'), ensure_ascii=False, indent=1)
-    shutil.copy(total_path, os.path.expanduser('~/Downloads/medreader-tu-dien-tat-ca.json'))
+    dl = os.path.expanduser('~/Downloads/medreader-tu-dien-' + os.path.splitext(name)[0].replace(' ', '-') + '.json')
+    shutil.copy(total_path, dl)
     st_path = os.path.join(AUTO, 'state.json')
     st = json.load(open(st_path)) if os.path.exists(st_path) else {}
     if pages_done:
